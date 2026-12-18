@@ -361,8 +361,8 @@ authRouter.post('/register', authActionLimiter, (req, res) => {
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             return res.status(400).json({ error: 'Please provide a valid email address.' });
         }
-        if (!password || typeof password !== 'string' || password.length < 8) {
-            return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+        if (!password || typeof password !== 'string' || password.length < 6) {
+            return res.status(400).json({ error: 'Password must be at least 6 characters.' });
         }
         if (password.length > 4096) {
             return res.status(400).json({ error: 'Password exceeds maximum allowed length.' });
@@ -591,6 +591,25 @@ authRouter.post('/update-profile', requireAuth, (req, res) => {
           INSERT INTO candidate_profiles (id, profile_json, raw_text, target_role, created_at, updated_at)
           VALUES (?, ?, '', ?, datetime('now'), datetime('now'))
         `).run(currentUser.id, JSON.stringify(merged), merged.roleTitle || 'Software Engineer');
+            }
+
+            // Sync to cloud PostgreSQL (Supabase) if configured
+            if (supabase.isConfigured()) {
+                supabase.from('users').upsert({
+                    id: currentUser.id,
+                    name: merged.name,
+                    role_title: effectiveRole,
+                    avatar: merged.avatar || null,
+                    profile_json: JSON.stringify(merged),
+                    last_login: new Date().toISOString()
+                }).catch(e => console.warn('[Supabase Profile Update Sync]:', e.message));
+
+                supabase.from('candidate_profiles').upsert({
+                    id: currentUser.id,
+                    target_role: effectiveRole,
+                    profile_json: JSON.stringify(merged),
+                    updated_at: new Date().toISOString()
+                }).catch(e => console.warn('[Supabase Candidate Update Sync]:', e.message));
             }
         }
         catch { }

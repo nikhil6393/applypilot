@@ -19,6 +19,8 @@ export const AppConfigSchema = z.object({
   corsOrigins: z.array(z.string()).default(['http://localhost:5173', 'http://localhost:3000']),
   
   // Optional Cloud AI Fallback (Never mandatory)
+  ollamaBaseUrl: z.string().optional(),
+  nvidiaApiKey: z.string().optional(),
   openrouterApiKey: z.string().optional(),
   geminiApiKey: z.string().optional(),
   fitThreshold: z.number().min(0).max(100).default(60),
@@ -40,6 +42,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxUploadMb: env.MAX_UPLOAD_MB ? parseInt(env.MAX_UPLOAD_MB, 10) : 20,
     scrapeTimeoutMs: env.SCRAPE_TIMEOUT_MS ? parseInt(env.SCRAPE_TIMEOUT_MS, 10) : 15000,
     corsOrigins,
+    ollamaBaseUrl: env.OLLAMA_BASE_URL,
+    nvidiaApiKey: env.NVIDIA_API_KEY,
     openrouterApiKey: env.OPENROUTER_API_KEY,
     geminiApiKey: env.GEMINI_API_KEY,
     fitThreshold: env.FIT_THRESHOLD ? parseInt(env.FIT_THRESHOLD, 10) : 60,

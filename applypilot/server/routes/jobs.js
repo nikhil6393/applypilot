@@ -21,6 +21,9 @@ import { simplifyJobs } from '../scrape/simplify-jobs.js';
 import { freehire } from '../scrape/freehire.js';
 import { naukri } from '../scrape/naukri.js';
 import { smartrecruiters } from '../scrape/smartrecruiters.js';
+import { glassdoor } from '../scrape/glassdoor.js';
+import { companyCareers, scrapeCompanyCareerPage } from '../scrape/career-pages.js';
+import { assertSafeUrl } from '../security/ssrf.js';
 import { validateAndFilterJobs, validateJobPosting, filterJobsByCriteria, verifyJobUrlLive, detectDuplicateJobs, cleanCanonicalUrl } from '../scrape/validator.js';
 import { resolveCompanyLogo } from '../scrape/logo-resolver.js';
 import { requireAdmin } from '../security/auth.js';
@@ -68,7 +71,7 @@ const TIME_WINDOW_MS = {
     '3d': 3 * 24 * 60 * 60 * 1000,
     '7d': 7 * 24 * 60 * 60 * 1000,
 };
-function filterJobsByTimeWindow(jobs, timeWindow) {
+export function filterJobsByTimeWindow(jobs, timeWindow) {
     const maxAgeMs = TIME_WINDOW_MS[timeWindow];
     if (!maxAgeMs) return jobs;
     const now = Date.now();
@@ -82,6 +85,78 @@ function filterJobsByTimeWindow(jobs, timeWindow) {
         return postedAt <= now && now - postedAt <= maxAgeMs ? [job] : [];
     });
 }
+export function normalizeScraperSource(src) {
+    const s = String(src || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+    if (s.includes('company') || s.includes('career')) return 'company_careers';
+    if (s.includes('nauk')) return 'naukri';
+    if (s.includes('link')) return 'linkedin';
+    if (s.includes('green')) return 'greenhouse';
+    if (s.includes('lev')) return 'lever';
+    if (s.includes('ash')) return 'ashby';
+    if (s.includes('yc')) return 'yc';
+    if (s.includes('remoteok')) return 'remoteok';
+    if (s.includes('remotiv')) return 'remotive';
+    if (s.includes('arb')) return 'arbeitnow';
+    if (s.includes('wework')) return 'weworkremotely';
+    if (s.includes('simp')) return 'simplify_jobs';
+    if (s.includes('unstop')) return 'unstop';
+    if (s.includes('inter')) return 'internshala';
+    if (s.includes('himalaya')) return 'himalayas';
+    if (s.includes('jobicy')) return 'jobicy';
+    if (s.includes('freehire')) return 'freehire';
+    if (s.includes('working')) return 'workingnomads';
+    if (s.includes('smart')) return 'smartrecruiters';
+    if (s.includes('glass')) return 'glassdoor';
+    return s;
+}
+
+export function buildAllScrapers({
+    enrichedQuery = 'software engineer',
+    location = 'India',
+    internshipsOnly = false,
+    jobType = 'any',
+    seniorityLevel = 'any',
+    workplaceType,
+    timeWindow = '24h',
+    remoteOnly = false,
+    fastLinkedIn = true,
+} = {}) {
+    return [
+        {
+            key: 'linkedin',
+            sourceTag: 'linkedin',
+            name: 'LinkedIn Live',
+            fn: () => linkedinRealtime({
+                query: enrichedQuery,
+                location: location || 'Worldwide',
+                remoteOnly,
+                internshipsOnly,
+                jobType,
+                seniorityLevel,
+                timeWindow,
+                workplaceType,
+                fastMode: fastLinkedIn,
+                maxPerSource: fastLinkedIn ? 25 : 45,
+            }),
+        },
+        { key: 'internshala', sourceTag: 'internshala', name: 'Internshala', fn: () => internshala({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 20 }) },
+        { key: 'unstop', sourceTag: 'unstop', name: 'Unstop Campus & Tech', fn: () => unstop({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 15 }) },
+        { key: 'simplify_jobs', sourceTag: 'simplify_jobs', name: 'SimplifyJobs Community Feed', fn: () => simplifyJobs({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 20 }) },
+        { key: 'workingnomads', sourceTag: 'workingnomads', name: 'Working Nomads', fn: () => scrapeWorkingNomads({ query: enrichedQuery, location, timeWindow, jobType, internshipsOnly, workplaceType, fastMode: true, maxPerSource: 20 }) },
+        { key: 'yc', sourceTag: 'yc', name: 'Y Combinator Startups', fn: () => yc({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 12 }) },
+        { key: 'greenhouse', sourceTag: 'greenhouse', name: 'Greenhouse ATS', fn: () => greenhouse({ query: enrichedQuery, location, internshipsOnly, timeWindow, maxPerSource: 12 }) },
+        { key: 'lever', sourceTag: 'lever', name: 'Lever ATS', fn: () => lever({ query: enrichedQuery, location, internshipsOnly, timeWindow, maxPerSource: 12 }) },
+        { key: 'ashby', sourceTag: 'ashby', name: 'Ashby ATS', fn: () => ashby({ query: enrichedQuery, location, internshipsOnly, timeWindow, maxPerSource: 12 }) },
+        { key: 'smartrecruiters', sourceTag: 'smartrecruiters', name: 'SmartRecruiters Enterprise', fn: () => smartrecruiters({ query: enrichedQuery, location, internshipsOnly, timeWindow, maxPerSource: 15 }) },
+        { key: 'jobicy', sourceTag: 'jobicy', name: 'Jobicy', fn: () => jobicy({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+        { key: 'himalayas', sourceTag: 'himalayas', name: 'Himalayas', fn: () => himalayas({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+        { key: 'arbeitnow', sourceTag: 'arbeitnow', name: 'Arbeitnow', fn: () => arbeitnow({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+        { key: 'weworkremotely', sourceTag: 'weworkremotely', name: 'WeWorkRemotely', fn: () => weworkremotely({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+        { key: 'remoteok', sourceTag: 'remoteok', name: 'RemoteOK', fn: () => remoteok({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+        { key: 'remotive', sourceTag: 'remotive', name: 'Remotive', fn: () => remotive({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
+    ];
+}
+
 export const ScrapeUrlBodySchema = z
     .object({
         url: z.string().max(2048).optional(),
@@ -490,7 +565,9 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
     const batchYear = req.query.batchYear ? String(req.query.batchYear) : undefined;
     const seniorityLevel = req.query.seniorityLevel ? String(req.query.seniorityLevel) : undefined;
     const workplaceType = req.query.workplaceType ? String(req.query.workplaceType) : undefined;
-    const internshipsOnly = jobType === 'internship';
+    // Auto-detect internship intent from query keywords even when jobType=any
+    const queryImpliesIntern = /\b(intern|internship|trainee|co-?op)\b/i.test(query);
+    const internshipsOnly = jobType === 'internship' || (jobType === 'any' && queryImpliesIntern);
     const enrichedQuery = jobType === 'fulltime'
         ? query.replace(/\bintern(ship)?\b/gi, '').trim() + ' full-time'
         : jobType === 'contract'
@@ -511,22 +588,21 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
         coveredRoles,
         sources: [
             'linkedin',
-            'naukri',
             'internshala',
             'unstop',
             'simplify_jobs',
             'greenhouse',
             'lever',
             'ashby',
+            'smartrecruiters',
+            'yc',
             'arbeitnow',
             'remoteok',
             'weworkremotely',
-            'yc',
             'remotive',
             'himalayas',
             'jobicy',
             'workingnomads',
-            'freehire',
         ],
     });
     const heartbeatInterval = setInterval(() => {
@@ -547,7 +623,6 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
     let totalDiscovered = 0;
     const sourcesCount = {
         linkedin: 0,
-        naukri: 0,
         internshala: 0,
         unstop: 0,
         simplify_jobs: 0,
@@ -555,15 +630,14 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
         lever: 0,
         ashby: 0,
         smartrecruiters: 0,
+        yc: 0,
         arbeitnow: 0,
         remoteok: 0,
         weworkremotely: 0,
-        yc: 0,
         remotive: 0,
         himalayas: 0,
         jobicy: 0,
         workingnomads: 0,
-        freehire: 0,
     };
     const streamJobsOneByOne = async (jobs, source, instant = false) => {
         for (let i = 0; i < jobs.length; i++) {
@@ -601,7 +675,10 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
     try {
         // ── Pure Live Scrape Only (Database is browsed separately in Past Scraped) ──
 
-        // ── Independent Concurrent Scraper Worker with 12s Upper Bound ──
+        const targetSource = req.query.source ? String(req.query.source).toLowerCase().trim() : '';
+        const companyUrlParam = req.query.companyUrl ? String(req.query.companyUrl).trim() : '';
+
+        // ── Independent Concurrent Scraper Worker with 18s Upper Bound ──
         const runScraper = async (sourceKey, label, scraperFn) => {
             if (closed || res.writableEnded) return;
             sendEvent('source_start', { source: sourceKey, label });
@@ -612,11 +689,9 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
                 });
                 const rawJobs = await Promise.race([scraperFn(), timeoutPromise]);
                 clearTimeout(timer);
+                const validRaw = validateAndFilterJobs(rawJobs).filter((job) => job.verificationStatus !== 'expired');
                 const verified = filterJobsByCriteria(
-                    filterJobsByTimeWindow(
-                        validateAndFilterJobs(rawJobs).filter((job) => job.verificationStatus !== 'expired'),
-                        timeWindow
-                    ),
+                    filterJobsByTimeWindow(validRaw, timeWindow),
                     filterCriteria
                 );
                 if (verified.length > 0 && !closed && !res.writableEnded) {
@@ -633,56 +708,26 @@ jobsRouter.get('/stream-search', scrapeRateLimiter, async (req, res) => {
             }
         };
 
-            const targetSource = req.query.source ? String(req.query.source).toLowerCase().trim() : '';
+            const sourceFilters = String(targetSource || '').split(',').map(normalizeScraperSource).filter(Boolean);
+            const explicitSingleLinkedIn = sourceFilters.length === 1 && sourceFilters[0] === 'linkedin';
+            // All configured parallel scrapers (LinkedIn switches to full advanced mode when selected directly)
+            const allScraperDefinitions = buildAllScrapers({
+                enrichedQuery,
+                location,
+                remoteOnly,
+                internshipsOnly,
+                jobType,
+                seniorityLevel,
+                workplaceType,
+                timeWindow,
+                fastLinkedIn: !explicitSingleLinkedIn,
+            });
 
-            // All configured parallel scrapers with fastMode
-            const allScraperDefinitions = [
-                { key: 'internshala', name: 'Internshala', fn: () => internshala({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 20 }) },
-                { key: 'unstop', name: 'Unstop Campus & Tech', fn: () => unstop({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 15 }) },
-                { key: 'simplify_jobs', name: 'SimplifyJobs Community Feed', fn: () => simplifyJobs({ query: enrichedQuery, location, remoteOnly, internshipsOnly, timeWindow, maxPerSource: 20 }) },
-                { key: 'linkedin', name: 'LinkedIn Live', fn: () => linkedinRealtime({ query: enrichedQuery, location: (remoteOnly && (!location || location === 'Worldwide')) ? 'Worldwide' : location, internshipsOnly, jobType, timeWindow, workplaceType, fastMode: true, maxPerSource: 25 }) },
-                { key: 'naukri', name: 'Naukri.com India', fn: () => naukri({ query: enrichedQuery, location: (!location || location === 'Worldwide') ? 'India' : location, maxPerSource: 20 }) },
-                { key: 'workingnomads', name: 'Working Nomads', fn: () => scrapeWorkingNomads({ query: enrichedQuery, location, timeWindow, jobType, internshipsOnly, workplaceType, fastMode: true, maxPerSource: 20 }) },
-                { key: 'yc', name: 'Y Combinator Startups', fn: () => yc({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 12 }) },
-                { key: 'greenhouse', name: 'Greenhouse ATS', fn: () => greenhouse({ query: enrichedQuery, location, internshipsOnly, maxPerSource: 12 }) },
-                { key: 'lever', name: 'Lever ATS', fn: () => lever({ query: enrichedQuery, location, internshipsOnly, maxPerSource: 10 }) },
-                { key: 'ashby', name: 'Ashby ATS', fn: () => ashby({ query: enrichedQuery, location, internshipsOnly, maxPerSource: 10 }) },
-                { key: 'smartrecruiters', name: 'SmartRecruiters Enterprise', fn: () => smartrecruiters({ query: enrichedQuery, location, internshipsOnly, maxPerSource: 15 }) },
-                { key: 'jobicy', name: 'Jobicy', fn: () => jobicy({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 10 }) },
-                { key: 'himalayas', name: 'Himalayas', fn: () => himalayas({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 10 }) },
-                { key: 'arbeitnow', name: 'Arbeitnow', fn: () => arbeitnow({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 15 }) },
-                { key: 'weworkremotely', name: 'WeWorkRemotely', fn: () => weworkremotely({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 12 }) },
-                { key: 'remoteok', name: 'RemoteOK', fn: () => remoteok({ query: enrichedQuery, location, internshipsOnly, timeWindow, fastMode: true, maxPerSource: 10 }) },
-                { key: 'remotive', name: 'Remotive', fn: () => remotive({ query: enrichedQuery, location, internshipsOnly, fastMode: true, maxPerSource: 8 }) },
-                { key: 'freehire', name: 'FreeHire Tech Jobs', fn: () => freehire({ query: enrichedQuery, location, internshipsOnly, remoteOnly, maxPerSource: 12 }) },
-            ];
-
-            const normalizeSrc = (src) => {
-                const s = String(src).toLowerCase().trim().replace(/[\s_-]+/g, '');
-                if (s.includes('nauk')) return 'naukri';
-                if (s.includes('link')) return 'linkedin';
-                if (s.includes('green')) return 'greenhouse';
-                if (s.includes('lev')) return 'lever';
-                if (s.includes('ash')) return 'ashby';
-                if (s.includes('yc')) return 'yc';
-                if (s.includes('remoteok')) return 'remoteok';
-                if (s.includes('remotiv')) return 'remotive';
-                if (s.includes('arb')) return 'arbeitnow';
-                if (s.includes('wework')) return 'weworkremotely';
-                if (s.includes('simp')) return 'simplify_jobs';
-                if (s.includes('unstop')) return 'unstop';
-                if (s.includes('inter')) return 'internshala';
-                if (s.includes('himalaya')) return 'himalayas';
-                if (s.includes('jobicy')) return 'jobicy';
-                if (s.includes('freehire')) return 'freehire';
-                if (s.includes('working')) return 'workingnomads';
-                return s;
-            };
-            const normTarget = normalizeSrc(targetSource);
-
-            const sourceFilters = String(targetSource || '').split(',').map(normalizeSrc).filter(Boolean);
             const selectedScrapers = targetSource && targetSource !== 'all' && targetSource !== 'all platforms'
-                ? allScraperDefinitions.filter((s) => sourceFilters.some((source) => s.key === source || s.key.includes(source) || source.includes(s.key)))
+                ? [
+                    ...allScraperDefinitions.filter((s) => sourceFilters.some((source) => s.key === source || s.key.includes(source) || source.includes(s.key))),
+                    ...(sourceFilters.includes('naukri') ? [{ key: 'naukri', sourceTag: 'naukri', name: 'Naukri.com India', fn: () => naukri({ query: enrichedQuery, location: (!location || location === 'Worldwide') ? 'India' : location, timeWindow, maxPerSource: 20 }) }] : []),
+                ]
                 : allScraperDefinitions;
 
             if (targetSource && targetSource !== 'all' && targetSource !== 'all platforms' && selectedScrapers.length === 0) {
@@ -842,6 +887,47 @@ jobsRouter.get('/sources/health', async (_req, res) => {
         res.status(500).json({ error: err.message || 'Health check failed' });
     }
 });
+const CareerScanBodySchema = z.object({
+    companyUrl: z.string().trim().min(3, 'Company website or career URL is required'),
+    query: z.string().optional().default(''),
+    location: z.string().optional().default(''),
+    jobType: z.string().optional().default('any'),
+    workplaceType: z.string().optional().default('all'),
+});
+
+jobsRouter.post('/career-scan', scrapeRateLimiter, async (req, res) => {
+    const parsed = CareerScanBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid request body', details: parsed.error.flatten() });
+    }
+    const { companyUrl, query, location, jobType, workplaceType } = parsed.data;
+    const normalized = /^https?:\/\//i.test(companyUrl) ? companyUrl : `https://${companyUrl}`;
+    try {
+        await assertSafeUrl(normalized);
+    } catch (err) {
+        return res.status(400).json({ error: err.message || 'Unsafe or invalid company URL' });
+    }
+    try {
+        const rawJobs = await scrapeCompanyCareerPage(normalized);
+        const validRaw = validateAndFilterJobs(rawJobs).filter((j) => j.verificationStatus !== 'expired');
+        const criteria = {
+            query: query || '',
+            location: location || 'Worldwide',
+            jobType: jobType || 'any',
+            internshipsOnly: jobType === 'internship',
+            workplaceType: workplaceType || 'all',
+            remoteOnly: workplaceType === 'remote',
+        };
+        const verified = filterJobsByCriteria(validRaw, criteria);
+        for (const j of verified) {
+            try { upsertJob(j); } catch { }
+        }
+        return res.json({ success: true, count: verified.length, jobs: verified });
+    } catch (err) {
+        return res.status(500).json({ error: err.message || 'Career page scan failed' });
+    }
+});
+
 // ── 7. Get Job By ID (Must be after all named subroutes) ───────────────────
 jobsRouter.get('/:id', (req, res, next) => {
     // Guard against capturing subroutes

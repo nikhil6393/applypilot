@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import ResumeUploadGateway from './ResumeUploadGateway';
 import LeftScoreSidebar from './LeftScoreSidebar';
 import HomeOverviewView from './HomeOverviewView';
@@ -56,6 +56,82 @@ export default function ExactResumeStudio({
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isArmorModalOpen, setIsArmorModalOpen] = useState(false);
+
+  // Resizable 3-column layout state (desktop >= 1024px)
+  const studioRowRef = useRef(null);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+  const [leftWidth, setLeftWidth] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('applypilot_studio_layout') || '{}');
+      return typeof saved.leftWidth === 'number' ? Math.min(380, Math.max(170, saved.leftWidth)) : 224;
+    } catch { return 224; }
+  });
+  const [rightWidthPct, setRightWidthPct] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('applypilot_studio_layout') || '{}');
+      return typeof saved.rightWidthPct === 'number' ? Math.min(82, Math.max(28, saved.rightWidthPct)) : 48;
+    } catch { return 48; }
+  });
+  const [isResumeExpanded, setIsResumeExpanded] = useState(false);
+  const [activeDivider, setActiveDivider] = useState(null); // 'left' | 'right' | null
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e) => setIsDesktop(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('applypilot_studio_layout', JSON.stringify({ leftWidth, rightWidthPct }));
+    } catch {}
+  }, [leftWidth, rightWidthPct]);
+
+  const resetStudioLayout = useCallback(() => {
+    setLeftWidth(224);
+    setRightWidthPct(48);
+    setIsResumeExpanded(false);
+  }, []);
+
+  const startResizeDrag = useCallback((side, e) => {
+    if (!isDesktop || !studioRowRef.current) return;
+    e.preventDefault();
+    setActiveDivider(side);
+    const prevCursor = document.body.style.cursor;
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (moveEvt) => {
+      const rect = studioRowRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const minCenterPx = 120;
+      if (side === 'left') {
+        const rightPx = (rightWidthPct / 100) * rect.width;
+        const maxLeft = Math.max(150, Math.min(380, rect.width - rightPx - minCenterPx));
+        const nextLeft = Math.round(Math.min(maxLeft, Math.max(150, moveEvt.clientX - rect.left)));
+        setLeftWidth(nextLeft);
+      } else {
+        const rawRightPx = rect.right - moveEvt.clientX;
+        const maxRightPx = Math.max(320, rect.width - leftWidth - minCenterPx);
+        const clampedPx = Math.min(maxRightPx, Math.max(rect.width * 0.28, rawRightPx));
+        const nextPct = Math.round((clampedPx / rect.width) * 1000) / 10;
+        setRightWidthPct(Math.min(85, Math.max(28, nextPct)));
+      }
+    };
+
+    const onUp = () => {
+      setActiveDivider(null);
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [isDesktop, leftWidth, rightWidthPct]);
 
   // Real-time score from the actual resume
   const scoreReport = useMemo(() => scoreResume(resume || {}), [resume]);
@@ -289,6 +365,15 @@ export default function ExactResumeStudio({
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {isDesktop && (leftWidth !== 224 || rightWidthPct !== 48 || isResumeExpanded) && (
+            <button
+              onClick={resetStudioLayout}
+              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-600 font-semibold border border-slate-200 transition-all cursor-pointer text-[11px]"
+              title="Reset column widths to default"
+            >
+              <span>Reset Layout</span>
+            </button>
+          )}
           <button
             onClick={() => setIsArmorModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold border border-slate-300/80 transition-all cursor-pointer shadow-2xs text-[11px] sm:text-xs"
@@ -342,54 +427,118 @@ export default function ExactResumeStudio({
         </button>
       </div>
 
-      <div className="flex flex-1 min-h-0 w-full overflow-hidden">
+      <div ref={studioRowRef} className="flex flex-1 min-h-0 w-full overflow-hidden">
         {/* Column 1: Left Navigation Sidebar */}
-        <div className={`${mobileTab === 'score' ? 'flex w-full' : 'hidden'} lg:flex shrink-0 h-full`}>
-          <LeftScoreSidebar
-            score={score}
-            categories={categories}
-            issues={issues}
-            activeTab={activeTab}
-            onSelectTab={(tab) => {
-              if (tab === 'home') setActiveTab('home');
-              else if (tab === 'keywords') setIsCompareModalOpen(true);
-              else handleSelectFix(tab);
+        {!isResumeExpanded && (
+          <div
+            style={isDesktop ? { width: `${leftWidth}px` } : undefined}
+            className={`${mobileTab === 'score' ? 'flex w-full' : 'hidden'} lg:flex shrink-0 h-full overflow-hidden`}
+          >
+            <LeftScoreSidebar
+              score={score}
+              categories={categories}
+              issues={issues}
+              activeTab={activeTab}
+              onSelectTab={(tab) => {
+                if (tab === 'home') setActiveTab('home');
+                else if (tab === 'keywords') setIsCompareModalOpen(true);
+                else handleSelectFix(tab);
+              }}
+              activeFix={activeFixId}
+              onSelectFix={handleSelectFix}
+              repetitionCount={repetitionCount}
+              onUploadNew={() => setStudioState('upload')}
+              onOpenFullReport={() => setIsReportModalOpen(true)}
+            />
+          </div>
+        )}
+
+        {/* Left Resize Handle (Left Sidebar <-> Center Overview) */}
+        {!isResumeExpanded && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize score sidebar"
+            tabIndex={0}
+            title="Drag left/right to resize • Double-click to reset"
+            onPointerDown={(e) => startResizeDrag('left', e)}
+            onDoubleClick={resetStudioLayout}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setLeftWidth((w) => Math.max(150, w - 16));
+              if (e.key === 'ArrowRight') setLeftWidth((w) => Math.min(380, w + 16));
             }}
-            activeFix={activeFixId}
-            onSelectFix={handleSelectFix}
-            repetitionCount={repetitionCount}
-            onUploadNew={() => setStudioState('upload')}
-            onOpenFullReport={() => setIsReportModalOpen(true)}
-          />
-        </div>
+            className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center group transition-colors select-none z-30 ${
+              activeDivider === 'left' ? 'bg-indigo-100' : 'bg-slate-200/70 hover:bg-indigo-100/80'
+            }`}
+          >
+            <div
+              className={`w-1 h-10 rounded-full transition-all ${
+                activeDivider === 'left' ? 'bg-indigo-600 h-14' : 'bg-slate-300 group-hover:bg-indigo-500'
+              }`}
+            />
+          </div>
+        )}
 
         {/* Column 2: Center Dual View (Home Overview vs Fix Detail) */}
-        <div className={`${mobileTab === 'details' ? 'flex' : 'hidden'} lg:flex flex-1 h-full min-w-0 flex-col overflow-hidden border-r border-slate-200/90 relative bg-[#F8FAFC]`}>
-          {activeTab === 'home' ? (
-            <HomeOverviewView
-              candidateName={candidateName}
-              score={score}
-              issues={issues}
-              categories={categories}
-              onSelectFix={handleSelectFix}
-              onHowItWorks={() => setIsReportModalOpen(true)}
+        {!isResumeExpanded && (
+          <div className={`${mobileTab === 'details' ? 'flex' : 'hidden'} lg:flex flex-1 h-full min-w-0 lg:min-w-[120px] flex-col overflow-hidden relative bg-[#F8FAFC]`}>
+            {activeTab === 'home' ? (
+              <HomeOverviewView
+                candidateName={candidateName}
+                score={score}
+                issues={issues}
+                categories={categories}
+                onSelectFix={handleSelectFix}
+                onHowItWorks={() => setIsReportModalOpen(true)}
+              />
+            ) : (
+              <FixDetailView
+                fixId={activeFixId}
+                resume={resume}
+                issues={issues}
+                onBackToHome={handleBackToHome}
+                onApplyFix={handleApplyFix}
+                onHighlightLines={handleHighlightLines}
+                onOpenCompare={() => setIsCompareModalOpen(true)}
+                onOpenEdit={() => setIsEditModalOpen(true)}
+              />
+            )}
+          </div>
+        )}
+
+        {/* Right Resize Handle (Center Overview <-> Resume Sheet) */}
+        {!isResumeExpanded && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize resume preview"
+            tabIndex={0}
+            title="Drag left to show full resume • Double-click to reset"
+            onPointerDown={(e) => startResizeDrag('right', e)}
+            onDoubleClick={resetStudioLayout}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setRightWidthPct((p) => Math.min(85, p + 2));
+              if (e.key === 'ArrowRight') setRightWidthPct((p) => Math.max(28, p - 2));
+            }}
+            className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center group transition-colors select-none z-30 ${
+              activeDivider === 'right' ? 'bg-indigo-100' : 'bg-slate-200/70 hover:bg-indigo-100/80'
+            }`}
+          >
+            <div
+              className={`w-1 h-10 rounded-full transition-all ${
+                activeDivider === 'right' ? 'bg-indigo-600 h-14' : 'bg-slate-300 group-hover:bg-indigo-500'
+              }`}
             />
-          ) : (
-            <FixDetailView
-              fixId={activeFixId}
-              resume={resume}
-              issues={issues}
-              onBackToHome={handleBackToHome}
-              onApplyFix={handleApplyFix}
-              onHighlightLines={handleHighlightLines}
-              onOpenCompare={() => setIsCompareModalOpen(true)}
-              onOpenEdit={() => setIsEditModalOpen(true)}
-            />
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Column 3: Right Authentic ATS Resume Sheet */}
-        <div className={`${mobileTab === 'sheet' ? 'flex' : 'hidden'} lg:flex flex-[1.2] xl:flex-[1.5] h-full overflow-hidden w-full`}>
+        <div
+          style={isDesktop && !isResumeExpanded ? { width: `${rightWidthPct}%` } : undefined}
+          className={`${mobileTab === 'sheet' ? 'flex w-full' : 'hidden'} lg:flex ${
+            isResumeExpanded ? 'flex-1 w-full' : 'shrink-0'
+          } h-full overflow-hidden`}
+        >
           <RightDocumentSheet
             resume={resume}
             highlightWord={highlightWord}
@@ -398,6 +547,8 @@ export default function ExactResumeStudio({
             onOpenMagicWrite={() => handleSelectFix('magic_write')}
             onOpenEdit={() => setIsEditModalOpen(true)}
             onOpenCompare={() => setIsCompareModalOpen(true)}
+            isExpanded={isResumeExpanded}
+            onToggleExpand={() => setIsResumeExpanded((v) => !v)}
           />
         </div>
       </div>

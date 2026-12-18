@@ -130,7 +130,7 @@ export function upsertJob(job) {
     });
     clearJobListCache();
 
-    if (supabase.isConfigured()) {
+    if (supabase.isConfigured() && process.env.SYNC_JOBS_TO_SUPABASE === 'true') {
         supabase.from('jobs').upsert({
             id: String(targetId),
             title: job.title || 'Untitled',

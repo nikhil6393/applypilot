@@ -43,7 +43,7 @@ function sanitizeJobHtml(dirtyHtml) {
 }
 
 export const JobDetailDrawer = ({ job, isOpen, onClose, resume, onTailorJob, isBookmarked = false, onToggleBookmark, }) => {
-  const [activeTab, setActiveTab] = useState('translator'); // 'translator' | 'full_jd'
+  const [activeTab, setActiveTab] = useState('full_jd'); // 'full_jd' | 'translator'
 
   // Close on Escape key
   useEffect(() => {

@@ -11,7 +11,10 @@ export async function remotive(req) {
     if (cached)
         return cached;
     const query = (req.query || 'software').replace(/[^A-Za-z0-9 ]/g, '').trim();
-    const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=100`;
+    const isTechQuery = /software|engineer|developer|web|full.?stack|front.?end|back.?end|react|node|python|data|tech|devops/i.test(query);
+    const url = isTechQuery
+        ? `https://remotive.com/api/remote-jobs?category=software-dev&limit=50`
+        : `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=100`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     let res;
@@ -39,15 +42,19 @@ export async function remotive(req) {
             ? 240
             : req.timeWindow === '12h'
                 ? 720
-                : req.timeWindow === '7d'
-                    ? 10080
-                    : req.timeWindow === 'all'
-                        ? 43200
-                        : req.postedWithinHours && req.postedWithinHours > 0
-                            ? req.postedWithinHours * 60
-                            : 10080; // 7 days default
+                : req.timeWindow === '24h'
+                    ? 1440
+                    : req.timeWindow === '3d'
+                        ? 4320
+                        : req.timeWindow === '7d'
+                            ? 10080
+                            : req.timeWindow === 'all'
+                                ? 43200
+                                : req.postedWithinHours && req.postedWithinHours > 0
+                                    ? req.postedWithinHours * 60
+                                    : 43200; // 30 days default for remote boards
     const queryLower = (req.query || '').toLowerCase();
-    const requireIntern = req.internshipsOnly !== false && (req.internshipsOnly || /intern|co-?op/i.test(queryLower));
+    const requireIntern = Boolean(req.internshipsOnly || /\b(intern(ship)?|co-?op)\b/i.test(queryLower));
     for (const j of jobs) {
         if (!j.url)
             continue;
@@ -56,11 +63,14 @@ export async function remotive(req) {
         if (requireIntern && !isIntern)
             continue;
         // Verify keyword match
-        const qTerms = queryLower.split(/\s+/).filter((t) => !/intern(ship)?/i.test(t));
-        if (qTerms.length > 0 && !isIntern) {
+        const qTerms = queryLower.split(/\s+/).filter((t) => t.length > 1 && !/intern(ship)?/i.test(t));
+        if (qTerms.length > 0 && !isIntern && !isTechQuery) {
             const matched = qTerms.some((term) => titleLower.includes(term));
             if (!matched)
                 continue;
+        } else if (isTechQuery && !isIntern) {
+            const techTitle = /developer|engineer|software|full.?stack|front.?end|back.?end|react|node|python|java|golang|devops|sre|architect|data|ml|ai|qa|test/i.test(titleLower);
+            if (!techTitle) continue;
         }
         const pubMs = j.publication_date ? new Date(j.publication_date).getTime() : Date.now();
         const diffMin = Math.max(0, Math.floor((Date.now() - pubMs) / 60000));

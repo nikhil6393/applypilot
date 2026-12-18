@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { load } from 'cheerio';
 
@@ -10,8 +11,15 @@ import { enrichJobMetadata } from './metadata-extractor.js';
 import { linkedinSearchDork } from './linkedin-dork.js';
 import { getScraperSearchClusters, } from './RoleExpansionConfig.js';
 
-const currentDir = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
-const SELENIUM_SCRIPT_PATH = path.resolve(currentDir, 'linkedin_selenium.py');
+function getSeleniumScriptPath() {
+    const dir = typeof __dirname !== 'undefined' ? __dirname : '';
+    const candidates = [
+        dir ? path.resolve(dir, 'linkedin_selenium.py') : null,
+        path.resolve(process.cwd(), 'server', 'scrape', 'linkedin_selenium.py'),
+        path.resolve(process.cwd(), 'applypilot', 'server', 'scrape', 'linkedin_selenium.py'),
+    ].filter(Boolean);
+    return candidates.find(p => fs.existsSync(p)) || null;
+}
 
 /**
  * Executes headless Chrome Selenium to retrieve real-time LinkedIn job postings.
@@ -19,6 +27,11 @@ const SELENIUM_SCRIPT_PATH = path.resolve(currentDir, 'linkedin_selenium.py');
  */
 export async function runLinkedInSelenium(req) {
     return new Promise((resolve) => {
+        const scriptPath = getSeleniumScriptPath();
+        if (!scriptPath) {
+            return resolve([]);
+        }
+
         const query = (req.query || 'software engineer').trim();
         const location = (req.location || 'India').trim();
         const timeWindow = req.timeWindow || '7d';
@@ -27,7 +40,7 @@ export async function runLinkedInSelenium(req) {
 
         const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
         const args = [
-            SELENIUM_SCRIPT_PATH,
+            scriptPath,
             '--query', query,
             '--location', location,
             '--timeWindow', timeWindow,
@@ -388,29 +401,36 @@ export function extractSkillsFromText(text) {
     return [...found].slice(0, 12);
 }
 async function fetchWithRetry(url, headers, retries = 1, fastMode = false) {
-    const effectiveRetries = fastMode ? 0 : retries;
-    const timeoutMs = fastMode ? 1400 : 4500;
+    const effectiveRetries = Math.max(1, retries);
+    const timeoutMs = fastMode ? 5500 : 6500;
     for (let i = 0; i <= effectiveRetries; i++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
-            if (!fastMode) {
-                await new Promise((r) => setTimeout(r, 400 + Math.random() * 1100));
+            if (i > 0) {
+                await new Promise((r) => setTimeout(r, (fastMode ? 450 : 650) + Math.random() * 650));
             }
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
             const res = await fetch(url, {
-                headers: { ...getBrowserHeaders(), ...(headers || {}) },
+                headers: {
+                    ...getBrowserHeaders(),
+                    ...(i > 0 ? { Referer: 'https://www.google.com/' } : {}),
+                    ...(headers || {}),
+                },
                 signal: controller.signal,
             });
-            clearTimeout(timer);
-            if (res.ok)
-                return res;
-            if (res.status === 429 || res.status === 403) {
-                return null;
+            if (res.ok) {
+                const text = await res.text();
+                return { ok: true, status: res.status, text: async () => text };
+            }
+            if ((res.status === 429 || res.status === 403) && i < effectiveRetries) {
+                continue;
             }
             return null;
         }
         catch (err) {
-            // connection abort
+            // connection abort or transient network error
+        } finally {
+            clearTimeout(timer);
         }
     }
     return null;
@@ -651,7 +671,7 @@ export async function linkedinRealtime(req) {
     if (!isCircuitOpen()) {
         try {
             const guestJobs = await runDirectGuestScraper(req, cacheKey);
-            if (Array.isArray(guestJobs) && guestJobs.length >= 5) {
+            if (Array.isArray(guestJobs) && guestJobs.length > 0) {
                 recordSuccess();
                 scrapeCache.set(cacheKey, guestJobs, 180);
                 return guestJobs;
@@ -661,9 +681,12 @@ export async function linkedinRealtime(req) {
         }
     }
 
-    // ── 2. Fallback Engine A: Search Engine Real-Time Index Dorking ──
+    // ── 2. Fallback Engine A: Search Engine Real-Time Index Dorking (bounded in fastMode) ──
     try {
-        const dorkJobs = await linkedinSearchDork(req);
+        const dorkPromise = linkedinSearchDork(req);
+        const dorkJobs = req.fastMode
+            ? await Promise.race([dorkPromise, new Promise((resolve) => setTimeout(() => resolve([]), 4500))])
+            : await dorkPromise;
         if (Array.isArray(dorkJobs) && dorkJobs.length > 0) {
             recordSuccess();
             const verified = validateAndFilterJobs(dorkJobs);
@@ -676,19 +699,21 @@ export async function linkedinRealtime(req) {
         console.warn('[linkedin-realtime] Dork fallback failed:', err.message);
     }
 
-    // ── 3. Fallback Engine B: Headless Chrome via Selenium (If installed on host) ──
-    try {
-        const seleniumJobs = await runLinkedInSelenium(req);
-        if (Array.isArray(seleniumJobs) && seleniumJobs.length > 0) {
-            recordSuccess();
-            const verifiedJobs = validateAndFilterJobs(seleniumJobs);
-            if (verifiedJobs.length > 0) {
-                scrapeCache.set(cacheKey, verifiedJobs, 180);
-                return verifiedJobs;
+    // ── 3. Fallback Engine B: Headless Chrome via Selenium (Skip in interactive fastMode) ──
+    if (!req.fastMode) {
+        try {
+            const seleniumJobs = await runLinkedInSelenium(req);
+            if (Array.isArray(seleniumJobs) && seleniumJobs.length > 0) {
+                recordSuccess();
+                const verifiedJobs = validateAndFilterJobs(seleniumJobs);
+                if (verifiedJobs.length > 0) {
+                    scrapeCache.set(cacheKey, verifiedJobs, 180);
+                    return verifiedJobs;
+                }
             }
+        } catch (err) {
+            console.warn('[linkedin-realtime] Selenium attempt failed:', err.message);
         }
-    } catch (err) {
-        console.warn('[linkedin-realtime] Selenium attempt failed:', err.message);
     }
 
     return [];
@@ -705,10 +730,14 @@ async function runDirectGuestScraper(req, cacheKey) {
         '4h': 'r14400',
         '12h': 'r43200',
         '24h': 'r86400',
+        '3d': 'r259200',
         '7d': 'r604800',
+        '14d': 'r1209600',
+        '30d': 'r2592000',
+        any: '',
         all: '',
     };
-    const tpr = tprMap[effectiveTW] ?? 'r86400';
+    const tpr = Object.prototype.hasOwnProperty.call(tprMap, effectiveTW) ? tprMap[effectiveTW] : 'r86400';
     const tprParam = tpr ? `&f_TPR=${tpr}` : '';
     // Max age in minutes for post-validation
     const maxAllowedMinutes = effectiveTW === '1h'
@@ -719,50 +748,68 @@ async function runDirectGuestScraper(req, cacheKey) {
                 ? 720
                 : effectiveTW === '24h'
                     ? 1440
-                    : effectiveTW === '7d'
-                        ? 10080
-                        : effectiveTW === 'all'
-                            ? Number.POSITIVE_INFINITY
-                        : req.postedWithinHours && req.postedWithinHours > 0
-                            ? req.postedWithinHours * 60
-                            : 43200;
-    // Align employmentFilter (f_E) cleanly with user search intent:
-    // IMPORTANT: If query already contains "intern" or "internship", do not hardcode &f_E=1
-    // because many Indian/Global recruiters label student internships as Entry-level (&f_E=2) or leave untagged!
+                    : effectiveTW === '3d'
+                        ? 4320
+                        : effectiveTW === '7d'
+                            ? 10080
+                            : effectiveTW === '14d'
+                                ? 20160
+                                : effectiveTW === '30d'
+                                    ? 43200
+                                    : (effectiveTW === 'all' || effectiveTW === 'any')
+                                        ? Number.POSITIVE_INFINITY
+                                        : req.postedWithinHours && req.postedWithinHours > 0
+                                            ? req.postedWithinHours * 60
+                                            : 43200;
+    // Align f_JT (Job Type) and f_E (Experience Level) with user search intent
     const queryHasIntern = /\bintern(ship)?\b|\bco-?op\b/i.test(query);
-    const internshipSearch = req.jobType === 'internship' ||
+    const reqJobTypeLower = String(req.jobType || '').toLowerCase();
+    const internshipSearch = reqJobTypeLower === 'internship' ||
         (req.internshipsOnly !== false && (req.internshipsOnly || queryHasIntern));
+    const seniorityReq = String(req.seniorityLevel || req.seniority || '').toLowerCase();
     let employmentFilter = '';
     if (internshipSearch) {
-        if (!queryHasIntern) {
-            employmentFilter = '&f_E=1';
+        employmentFilter = queryHasIntern ? '' : '&f_E=1';
+        if (reqJobTypeLower === 'internship') {
+            employmentFilter += '&f_JT=I';
         }
     }
-    else if (req.jobType === 'fulltime' || req.employmentType === 'full-time') {
-        const isEntry = req.seniority === 'entry' || req.seniorityLevels?.includes('entry');
-        const isSenior = req.seniority === 'senior' ||
-            req.seniority === 'lead' ||
+    else if (reqJobTypeLower === 'contract') {
+        employmentFilter = '&f_JT=C';
+    }
+    else if (reqJobTypeLower === 'parttime' || reqJobTypeLower === 'part-time') {
+        employmentFilter = '&f_JT=P';
+    }
+    else if (reqJobTypeLower === 'fulltime' || req.employmentType === 'full-time') {
+        employmentFilter = '&f_JT=F';
+    }
+    if (!internshipSearch) {
+        const isEntry = seniorityReq === 'entry' || req.seniorityLevels?.includes('entry');
+        const isMid = seniorityReq === 'mid' || req.seniorityLevels?.includes('mid');
+        const isSenior = seniorityReq === 'senior' ||
+            seniorityReq === 'lead' ||
             req.seniorityLevels?.some((s) => /senior|lead/i.test(s));
         if (isEntry) {
-            employmentFilter = '&f_E=2';
+            employmentFilter += '&f_E=2';
+        }
+        else if (isMid) {
+            employmentFilter += '&f_E=3,4';
         }
         else if (isSenior) {
-            employmentFilter = '&f_E=4';
+            employmentFilter += '&f_E=4,5';
         }
     }
     // Workplace filter (f_WT: 1 = Onsite, 2 = Remote, 3 = Hybrid)
+    const wpReq = String(req.workplaceType || '').toLowerCase();
     let workplaceFilter = '';
-    if (req.workplaceType === 'remote' || req.remoteOnly) {
+    if (wpReq === 'remote' || req.remoteOnly) {
         workplaceFilter = '&f_WT=2';
     }
-    else if (req.workplaceType === 'hybrid') {
+    else if (wpReq === 'hybrid') {
         workplaceFilter = '&f_WT=3';
     }
-    else if (req.workplaceType === 'onsite') {
+    else if (wpReq === 'onsite') {
         workplaceFilter = '&f_WT=1';
-    }
-    else if (isGlobal) {
-        workplaceFilter = '&f_WT=2';
     }
     const locationParam = isGlobal ? '' : `&location=${encodeURIComponent(rawLoc)}`;
     const encodedQuery = encodeURIComponent(query);
@@ -785,13 +832,27 @@ async function runDirectGuestScraper(req, cacheKey) {
             urls.push(`${GUEST_SEARCH}?keywords=${eqEncoded}${locationParam}${tprParam}${employmentFilter}${workplaceFilter}&sortBy=DD${cacheBust}&start=0`);
         }
 
-        // Regional fan-out: When searching "India", augment with top tech hubs in parallel
+        // Regional fan-out: When searching India, Sweden, or Europe, augment with verified tech hubs
         const isIndia = /india|bharat/i.test(rawLoc);
-        if (isIndia && urls.length < 6) {
-            const hubLocs = ['Bengaluru, Karnataka, India', 'Hyderabad, Telangana, India'];
+        const isSweden = /sweden|stockholm|gothenburg|malmo|nordic/i.test(rawLoc);
+        const isEurope = /europe|eu|emea/i.test(rawLoc);
+
+        if (isSweden && urls.length < 6) {
+            const swedenHubs = ['Stockholm, Sweden', 'Gothenburg, Sweden'];
+            for (const hub of swedenHubs) {
+                if (urls.length >= 6) break;
+                urls.push(`${GUEST_SEARCH}?keywords=${encodedQuery}&location=${encodeURIComponent(hub)}${tprParam}${employmentFilter}${workplaceFilter}&sortBy=DD${cacheBust}&start=0`);
+            }
+        } else if (isEurope && urls.length < 6) {
+            const euHubs = ['Stockholm, Sweden', 'Berlin, Germany', 'London, United Kingdom', 'Amsterdam, Netherlands', 'Dublin, Ireland'];
+            for (const hub of euHubs) {
+                if (urls.length >= 6) break;
+                urls.push(`${GUEST_SEARCH}?keywords=${encodedQuery}&location=${encodeURIComponent(hub)}${tprParam}${employmentFilter}${workplaceFilter}&sortBy=DD${cacheBust}&start=0`);
+            }
+        } else if (isIndia && urls.length < 6) {
+            const hubLocs = ['Bengaluru, Karnataka, India', 'Hyderabad, Telangana, India', 'Pune, Maharashtra, India'];
             for (const hub of hubLocs) {
-                if (urls.length >= 6)
-                    break;
+                if (urls.length >= 6) break;
                 urls.push(`${GUEST_SEARCH}?keywords=${encodedQuery}&location=${encodeURIComponent(hub)}${tprParam}${employmentFilter}${workplaceFilter}&sortBy=DD${cacheBust}&start=0`);
             }
         }
@@ -822,7 +883,7 @@ async function runDirectGuestScraper(req, cacheKey) {
             }
         }
     };
-    await Promise.all([worker(), worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
     for (const html of responses) {
         const $ = load(html);
         const cards = $('.base-card, .job-search-card, [data-entity-urn*="jobPosting"], li[class*="jobs-search-results"]').toArray();
@@ -863,8 +924,8 @@ async function runDirectGuestScraper(req, cacheKey) {
             const salary = rawSalary || undefined;
             if (!title || !href)
                 continue;
-            // Drop Promoted jobs that bypass time filters
-            if (/promoted/i.test($(card).text()))
+            // Drop Promoted badge listings that bypass time filters
+            if ($(card).find('[class*="promoted"]').length > 0 || /^\s*promoted\s*$/im.test($(card).text()))
                 continue;
             const rawApplyUrl = href.split('?')[0].replace(/\/$/, '');
             const idMatch = href.match(/\/jobs\/view\/(?:[a-zA-Z0-9_.-]+-)?(\d+)/i) ||
@@ -890,8 +951,19 @@ async function runDirectGuestScraper(req, cacheKey) {
             if (maxAllowedMinutes <= 10080 && /month|year|\b[2-9]w\b|\b\d{2,}w\b/i.test(parsedTime.relative))
                 continue;
             const applicantCount = parseApplicantCount(badgeApplicantText || listdate);
-            const isHybrid = /hybrid/i.test(loc + ' ' + title);
-            const isRemote = /remote|work from home|wfh/i.test(loc + ' ' + title + ' ' + (isGlobal ? 'remote' : rawLoc));
+            const isHybrid = wpReq === 'hybrid' || /hybrid/i.test(loc + ' ' + title);
+            const isRemote = !isHybrid && (
+                wpReq === 'remote' ||
+                Boolean(req.remoteOnly) ||
+                /remote|work from home|wfh/i.test(loc + ' ' + title)
+            );
+            const resolvedWorkplace = isHybrid
+                ? 'Hybrid'
+                : isRemote
+                    ? 'Remote'
+                    : (wpReq === 'onsite' || loc)
+                        ? 'Onsite'
+                        : undefined;
             const isIntern = /\b(intern(ship)?|co-?op|trainee|apprentice|working\s+student|student|fresher|graduate\s+engineer|get\b|campus|early\s+career|associate\s+(software|developer|engineer)|sde\s+intern)\b/i.test(title);
             // Strict Internship Filter: if internship requested, drop non-intern or senior positions
             if (internshipSearch) {
@@ -900,6 +972,18 @@ async function runDirectGuestScraper(req, cacheKey) {
                 if (!isIntern || isSenior)
                     continue;
             }
+            // Strict Contract / Full-Time Filter
+            const resolvedEmpType = isIntern
+                ? 'internship'
+                : reqJobTypeLower === 'contract'
+                    ? 'contract'
+                    : (reqJobTypeLower === 'parttime' || reqJobTypeLower === 'part-time')
+                        ? 'part-time'
+                        : reqJobTypeLower === 'fulltime'
+                            ? 'full-time'
+                            : /\bcontract|freelance|consultant\b/i.test(title)
+                                ? 'contract'
+                                : 'full-time';
 
             // High-precision exclusions: drop non-tech, hospitality, healthcare, recruiter, and retail positions
             const isNonTech = /\b(barista|line cook|cook|chef|dishwasher|server|waiter|waitress|cashier|retail associate|sales associate|sales representative|customer service representative|nurse|medical assistant|dental assistant|driver|warehouse worker|forklift operator|security guard|housekeeper|cleaner|janitor|esthetician|stylist|receptionist|crew member|marketing intern|finance intern|accounting intern|hr intern|business development intern|human resources intern|legal intern|recruiter|recruitment|talent acquisition|sourcer|staffing)\b/i.test(title);
@@ -907,9 +991,9 @@ async function runDirectGuestScraper(req, cacheKey) {
                 continue;
 
             // Strict tech relevance when tech keywords are present in search query
-            const isTechSearch = /software|developer|engineer|frontend|backend|fullstack|data|devops|react|node|cloud|web|ai|ml|python|java|system/i.test(query);
+            const isTechSearch = /software|developer|engineer|frontend|backend|fullstack|data|devops|react|node|cloud|web|ai|ml|python|java|system|security|cyber|sre/i.test(query);
             if (isTechSearch) {
-                const titleHasTech = /software|developer|engineer|frontend|backend|fullstack|full-stack|data|devops|react|node|cloud|web|ai|ml|python|java|systems?|programmer|programming|tech|it\b|qa\b|sdet|architect|platform|mobile|android|ios|machine\s+learning/i.test(title);
+                const titleHasTech = /software|developer|engineer|frontend|backend|fullstack|full-stack|data|devops|react|node|cloud|web|ai|ml|python|java|systems?|programmer|programming|tech|it\b|qa\b|sdet|architect|platform|mobile|android|ios|machine\s+learning|security|cyber|sre|reliability|embedded|blockchain|solutions/i.test(title);
                 if (!titleHasTech)
                     continue;
             }
@@ -989,6 +1073,8 @@ async function runDirectGuestScraper(req, cacheKey) {
                 url: applyUrl,
                 applyUrl,
                 location: loc || rawLoc,
+                workplace: resolvedWorkplace,
+                isHybrid,
                 remote: isRemote,
                 description: initialDescription,
                 postedDate: parsedTime.iso,
@@ -1001,13 +1087,20 @@ async function runDirectGuestScraper(req, cacheKey) {
                 skills: techStack || [],
                 tags,
                 fetchedAt: new Date().toISOString(),
-                employmentType: isIntern ? 'internship' : 'unknown',
+                employmentType: resolvedEmpType,
             });
         }
     }
-    // In normal mode, hydrate top jobs with full descriptions. In fastMode (stream search), skip for sub-second speed.
-    if (!req.fastMode) {
-        await hydrateJobsWithFullDetails(out, 5);
+    if (responses.length === 0) {
+        recordFailure('LinkedIn guest search returned no responses');
+    }
+    // Hydrate top postings with full descriptions, skills, salary, and criteria (bounded so streaming stays fast)
+    if (out.length > 0 && req.hydrateDetails !== false) {
+        const hydrateCap = req.fastMode ? 6 : 15;
+        await Promise.race([
+            hydrateJobsWithFullDetails(out.slice(0, hydrateCap), req.fastMode ? 3 : 5),
+            new Promise((resolve) => setTimeout(resolve, req.fastMode ? 3000 : 6500)),
+        ]);
     }
     // If we got results, mark source as healthy
     if (out.length > 0)

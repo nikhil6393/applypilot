@@ -27,17 +27,21 @@ export async function ashby(req) {
     const requireIntern = req.internshipsOnly !== false &&
         (req.internshipsOnly || /intern|co-?op|trainee|apprentice|student/i.test(queryLower));
     // ATS postings are long-lived open positions; allow up to 45 days (64800 mins) for active openings
-    const maxAllowedMinutes = requireIntern
-        ? 64800
-        : req.timeWindow === '1h'
-            ? 1440
-            : req.timeWindow === '4h'
-                ? 2880
-                : req.timeWindow === '12h'
-                    ? 4320
-                    : req.timeWindow === '7d'
-                        ? 10080
-                        : 43200;
+    const maxAllowedMinutes = req.timeWindow === '1h'
+        ? 60
+        : req.timeWindow === '4h'
+            ? 240
+            : req.timeWindow === '12h'
+                ? 720
+                : req.timeWindow === '24h'
+                    ? 1440
+                    : req.timeWindow === '3d'
+                        ? 4320
+                        : req.timeWindow === '7d'
+                            ? 10080
+                            : requireIntern
+                                ? 64800
+                                : 43200;
     const fetchBoard = async (c) => {
         try {
             const controller = new AbortController();

@@ -169,7 +169,7 @@ export const AuthProvider = ({ children }) => {
         }
     };
     // Real backend registration with secure password hashing
-    const register = async (name, email, pass, roleTitle) => {
+    const register = async (name, email, pass, roleTitle, keepModalForOnboard = false) => {
         setIsLoading(true);
         try {
             const res = await fetch('/api/auth/register', {
@@ -182,16 +182,17 @@ export const AuthProvider = ({ children }) => {
                 setIsLoading(false);
                 return { success: false, error: data.error || 'Registration failed.' };
             }
-            // Smooth transition into dashboard
-            setIsTransitioning(true);
             setUser(data.user);
             setToken(data.token);
-            setIsAuthModalOpen(false);
+            if (!keepModalForOnboard) {
+                setIsTransitioning(true);
+                setIsAuthModalOpen(false);
+                setTimeout(() => {
+                    setIsTransitioning(false);
+                }, 1500);
+            }
             setIsLoading(false);
-            setTimeout(() => {
-                setIsTransitioning(false);
-            }, 1500);
-            return { success: true };
+            return { success: true, user: data.user, token: data.token };
         }
         catch (err) {
             setIsLoading(false);

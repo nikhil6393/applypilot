@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import { getDb } from '../store/db.js';
 import { parseResumeText, parseResumePdf, parseResumeDocx } from '../ai/resume-parser.js';
 import { evaluateResumeAts } from '../scoring/ats-scorer.js';

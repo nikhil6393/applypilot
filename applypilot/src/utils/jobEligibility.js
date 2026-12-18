@@ -214,7 +214,7 @@ export const evaluateOpportunityEligibility = (job, profile = {}) => {
 
   // 2. Graduation Year / Cohort Batch
   let batchStatus = 'unknown';
-  let batchReq = job?.eligibleBatchText || (isInternship ? '2025, 2026, 2027, 2028 Batches' : 'All Batches');
+  let batchReq = job?.eligibleBatchText || (isInternship ? '2026, 2027, 2028, 2029 Batches' : 'All Batches');
   let batchEvidence = 'Graduation year not detected in profile';
   let batchExplanation = 'Open to all student cohorts.';
 
@@ -225,10 +225,10 @@ export const evaluateOpportunityEligibility = (job, profile = {}) => {
 
   if (checkUser2028BatchEligible(job)) {
     batchStatus = 'met';
-    batchExplanation = 'Opportunity explicitly welcomes current college students and interns.';
-  } else if (candidateYear && /202[0-4]/.test(candidateYear) && isInternship) {
+    batchExplanation = 'Opportunity explicitly welcomes active college students and interns (2026–2029).';
+  } else if (candidateYear && /202[0-5]/.test(candidateYear) && isInternship) {
     batchStatus = 'needs_confirmation';
-    batchExplanation = 'This is an internship role that typically seeks current students. Confirm your availability with the employer.';
+    batchExplanation = 'This internship role seeks active student cohorts (2026–2029). Already graduated cohorts (2024/2025) should apply for full-time / new grad roles.';
   } else if (!candidateYear) {
     batchStatus = 'needs_confirmation';
     batchExplanation = 'Check the job posting to ensure your graduation year meets the employer’s cohort criteria.';

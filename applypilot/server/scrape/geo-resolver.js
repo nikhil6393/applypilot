@@ -223,6 +223,11 @@ export function isJobLocationMatch(jobLocation = '', isJobRemoteOrRequestedLocat
             if (remote && /\b(worldwide|anywhere|global)\b/i.test(jobLocLower) && !matchesOtherRegion) {
                 return true;
             }
+            // If the job is simply "Remote" (no country specified) and not from a foreign region, include it
+            // e.g. GitLab "Remote" / Cloudflare "Remote" should show up for India searches
+            if (remote && !matchesOtherRegion && !hasExplicitTargetRegion) {
+                return true;
+            }
             // If the job is remote and specifically designates the requested country
             if (remote && (jobLocLower.includes('india') || jobLocLower.includes('pan india') || jobLocLower.includes('bharat'))) {
                 return true;

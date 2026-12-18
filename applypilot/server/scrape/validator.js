@@ -4,6 +4,7 @@ import { semanticMatchJob } from '../../shared/roleTaxonomy.js';
 import { extractEligibleBatches, formatEligibleBatchText, extractIndianCitizenEligibility, extractVisaSponsorship } from './metadata-extractor.js';
 import { assertSafeUrl } from '../security/ssrf.js';
 const VALID_SOURCES = new Set([
+    'company_career',
     'linkedin',
     'naukri',
     'naukari',
@@ -22,6 +23,7 @@ const VALID_SOURCES = new Set([
     'unstop',
     'simplify_jobs',
     'smartrecruiters',
+    'glassdoor',
     'workable',
     'workingnomads',
     'linkedin_dork',

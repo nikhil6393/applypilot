@@ -433,7 +433,28 @@ export function semanticMatchJob(job, rawQuery) {
   }
 
   // 1. Exact or contiguous substring match in title, skills, tags or company
-  if (titleNorm.includes(qNorm) || qNorm.includes(titleNorm)) {
+  // Guard: if query is MORE specific than title (e.g. query="software engineer intern", title="software engineer"),
+  // do NOT match — the query has narrower intent than the title.
+  const qHasIntern = /\b(intern|internship|trainee|co-?op)\b/i.test(qNorm);
+  const titleHasIntern = /\b(intern|internship|trainee|co-?op|apprentice|working\s+student|werkstudent|praktikant|fellow)\b/i.test(titleNorm);
+  const jobIsIntern = Boolean(
+    job?.isInternship === true ||
+    job?.employmentType === 'internship' ||
+    titleHasIntern ||
+    /\b(intern|internship|trainee|co-?op|apprentice)\b/i.test(tagsNorm)
+  );
+  const isSeniorOnly = /\b(senior|sr\.|lead|principal|staff|director|vp|head\s+of|manager|chief|architect)\b/i.test(titleNorm) && !titleHasIntern;
+
+  // If the user explicitly searched for an internship, never match senior/full-time non-intern roles
+  if (qHasIntern && (isSeniorOnly || !jobIsIntern)) {
+    return { matched: false, score: 0, tier: 'non_intern' };
+  }
+
+  if (titleNorm.includes(qNorm)) {
+    return { matched: true, score: 100, tier: 'exact', badge: 'Exact Match' };
+  }
+  // Only allow reverse-substring (query contains title) when intern specificity matches
+  if (qNorm.includes(titleNorm) && (!qHasIntern || titleHasIntern)) {
     return { matched: true, score: 100, tier: 'exact', badge: 'Exact Match' };
   }
 

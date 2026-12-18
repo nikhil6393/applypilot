@@ -145,15 +145,22 @@ function normalizeJob(job) {
 function loadResumeOrFail(req, res) {
     const userId = req.user?.id;
     const db = getDb();
-    const r = userId
-        ? (() => {
-            const user = db.prepare('SELECT profile_json FROM users WHERE id = ?').get(userId);
-            const profile = user?.profile_json ? JSON.parse(user.profile_json) : {};
-            if (profile.savedResume) return profile.savedResume;
+    let r = null;
+    if (userId) {
+        const user = db.prepare('SELECT profile_json FROM users WHERE id = ?').get(userId);
+        const profile = user?.profile_json ? JSON.parse(user.profile_json) : {};
+        if (profile.savedResume) {
+            r = profile.savedResume;
+        } else {
             const row = db.prepare('SELECT profile_json FROM candidate_profiles WHERE id = ?').get(userId);
-            return row?.profile_json ? JSON.parse(row.profile_json) : null;
-        })()
-        : (process.env.NODE_ENV === 'test' ? getResume() : null);
+            if (row?.profile_json) {
+                try { r = JSON.parse(row.profile_json); } catch {}
+            }
+        }
+    }
+    if (!r) {
+        r = getResume();
+    }
     if (!r) {
         res.status(400).json({ error: 'no resume uploaded; POST /api/resume/parse first' });
         return null;

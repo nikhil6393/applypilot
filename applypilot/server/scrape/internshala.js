@@ -141,7 +141,13 @@ export async function internshala(req = {}) {
                         : undefined;
                     const finalLogo = resolveCompanyLogo(company, cleanLogo, applyUrl);
 
-                    const rawDateText = $(el).find('.status-container, .posted_by_container, .status-success, .status, .success_and_early_applicant, [class*="status"], .status-inactive').first().text().replace(/[\r\n\t]+/g, ' ').trim();
+                    const rawDateText = $(el)
+                        .find('.status-small, .status-info, .status-success, .status-inactive, .posted_by_container, .status-container')
+                        .map((_, s) => $(s).text().trim())
+                        .get()
+                        .join(' ')
+                        .replace(/[\r\n\t]+/g, ' ')
+                        .trim();
                     const parsedDate = parseInternshalaDate(rawDateText);
 
                     out.push({
@@ -172,6 +178,9 @@ export async function internshala(req = {}) {
     catch (e) {
         console.warn('[internshala-crawlee] Crawl error:', e.message);
     }
+
+    // Sort newest first so <24h postings ("Just now", "Today") appear at the top
+    out.sort((a, b) => Date.parse(b.postedAt || '') - Date.parse(a.postedAt || ''));
 
     const finalJobs = out.slice(0, max);
     if (finalJobs.length > 0) {

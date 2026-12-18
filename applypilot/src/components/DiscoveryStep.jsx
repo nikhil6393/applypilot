@@ -219,11 +219,34 @@ export function DiscoveryStep({
   }, [searchLocation, searchTerm, setSearchParams]);
 
   // Filter dropdown states (streamlined for tech roles and recency-first)
-  const [jobTypeFilter, setJobTypeFilter] = useState('All Jobs');
-  const [experienceFilter, setExperienceFilter] = useState(user?.preferences?.experienceLevel || 'All Levels');
+  const [jobTypeFilter, setJobTypeFilter] = useState(() => user?.preferences?.jobType || 'All Jobs');
+  const [experienceFilter, setExperienceFilter] = useState(() => user?.preferences?.experienceLevel || 'All Levels');
   const [platformFilter, setPlatformFilter] = useState('All Platforms');
-  const [workplaceFilter, setWorkplaceFilter] = useState(user?.preferences?.workplaceType || 'All');
-  const [batchFilter, setBatchFilter] = useState('All Batches');
+  const [workplaceFilter, setWorkplaceFilter] = useState(() => user?.preferences?.workplaceType || 'All');
+  const [batchFilter, setBatchFilter] = useState(() => user?.preferences?.graduationBatch || 'All Batches');
+
+  // Auto-sync candidate preferences from registered/parsed profile into default filters
+  useEffect(() => {
+    if (user?.preferences) {
+      if (user.preferences.jobType && jobTypeFilter === 'All Jobs') {
+        setJobTypeFilter(user.preferences.jobType);
+      }
+      if (user.preferences.workplaceType && workplaceFilter === 'All') {
+        setWorkplaceFilter(user.preferences.workplaceType);
+      }
+      if (user.preferences.graduationBatch && batchFilter === 'All Batches') {
+        setBatchFilter(user.preferences.graduationBatch);
+      }
+      if (user.preferences.targetRole && !searchTerm) {
+        setSearchTerm(user.preferences.targetRole);
+        setActiveSearchTerm(user.preferences.targetRole);
+      }
+      if (user.preferences.location && !searchLocation) {
+        setSearchLocation(user.preferences.location);
+        setActiveSearchLocation(user.preferences.location);
+      }
+    }
+  }, [user]);
   const [postedFilter, setPostedFilter] = useState('Past 7 Days');
   const [sortBy, setSortBy] = useState('Newest First');
   const [relevanceFilter, setRelevanceFilter] = useState('All Matches');
@@ -237,16 +260,10 @@ export function DiscoveryStep({
   const [isScoringFit, setIsScoringFit] = useState(false);
   const [fitScoringError, setFitScoringError] = useState('');
   const [fitRetry, setFitRetry] = useState(0);
-  
-  // Persist hasSearched so results never vanish when switching tabs
+
+  // Only show results once user explicitly clicks Search (or already searched in this session)
   const [hasSearched, setHasSearched] = useState(() => {
-    return Boolean(
-      (discoveredJobs && discoveredJobs.length > 0) ||
-      searchRole ||
-      storeLocation ||
-      localStorage.getItem('applypilot_search_role') ||
-      (initialSearchTerm && initialSearchTerm.length > 0)
-    );
+    return Boolean(discoveredJobs && discoveredJobs.length > 0);
   });
 
   useEffect(() => {
@@ -433,9 +450,8 @@ export function DiscoveryStep({
   };
 
   useEffect(() => {
-    // Automatically load verified jobs from SQLite store on initial mount so Job Feed is immediately active
+    // Load previously verified jobs from SQLite store only if present; stay Search-First when empty
     fetchQueueJobs();
-    setHasSearched(true);
   }, []);
 
 
@@ -447,10 +463,15 @@ export function DiscoveryStep({
       eventSource.addEventListener('new_jobs', (e) => {
         try {
           const data = JSON.parse(e.data);
-          if (data.jobs && Array.isArray(data.jobs) && data.jobs.length > 0) {
-            const freshOnly = data.jobs.filter((j) => getJobMinutesAgo(j) <= 1440);
+          const incoming = Array.isArray(data) ? data : (Array.isArray(data?.jobs) ? data.jobs : []);
+          if (incoming.length > 0) {
+            const freshOnly = incoming.filter((j) => getJobMinutesAgo(j) <= 1440);
             if (freshOnly.length === 0) return;
-            setLiveMonitorAlert(`Auto-detected ${freshOnly.length} new postings in the background!`);
+            const tagged = freshOnly.map((j) => ({ ...j, isLive: true }));
+            if (onJobsDiscovered) {
+              onJobsDiscovered((prev) => mergeJobsDeduped(tagged, prev || []));
+            }
+            setLiveMonitorAlert(`Auto-detected ${freshOnly.length} new live postings`);
             if (addToast) {
               addToast({
                 title: 'New Postings Auto-Detected',
@@ -464,7 +485,7 @@ export function DiscoveryStep({
       eventSource.addEventListener('status', (e) => {
         try {
           const data = JSON.parse(e.data);
-          setIsMonitorActive(Boolean(data.isRunning));
+          setIsMonitorActive(Boolean(data.backgroundActive ?? data.running ?? data.isRunning));
         } catch { }
       });
     } catch (e) {
@@ -473,7 +494,7 @@ export function DiscoveryStep({
     return () => {
       if (eventSource) eventSource.close();
     };
-  }, [addToast]);
+  }, [addToast, onJobsDiscovered]);
 
   // Real-Time SSE Stream Search across all platforms
   const startStreamSearch = async (overrideLocation, overrideRoles, overrideFilters = {}) => {
@@ -508,9 +529,7 @@ export function DiscoveryStep({
     const remoteParam = effWorkplace === 'Remote' ? 'true' : 'false';
     const workplaceParam = effWorkplace.toLowerCase();
     const batchParam = effBatch !== 'All Batches' ? effBatch.replace(/\D/g, '') : '';
-    const platformParam = effPlatform !== 'All Platforms'
-      ? effPlatform.toLowerCase()
-      : '';
+    const platformParam = effPlatform !== 'All Platforms' ? effPlatform.toLowerCase() : '';
 
     const url = `/api/jobs/stream-search?roles=${rolesParam}&location=${locationParam}&timeWindow=${timeParam}&jobType=${jobTypeParam}&remoteOnly=${remoteParam}&workplaceType=${workplaceParam}&batchYear=${batchParam}&source=${platformParam}`;
 
@@ -599,7 +618,23 @@ export function DiscoveryStep({
         } catch { }
       });
 
+      const safetyTimer = setTimeout(() => {
+        if (searchStreamRef.current === eventSource) {
+          if (publishThrottleTimer) {
+            clearTimeout(publishThrottleTimer);
+            publishThrottleTimer = null;
+          }
+          setStreamingSource(null);
+          setIsSearching(false);
+          setIsLiveScraping(false);
+          publishResults();
+          eventSource.close();
+          searchStreamRef.current = null;
+        }
+      }, 22000);
+
       eventSource.addEventListener('complete', (e) => {
+        clearTimeout(safetyTimer);
         if (publishThrottleTimer) {
           clearTimeout(publishThrottleTimer);
           publishThrottleTimer = null;
@@ -625,6 +660,7 @@ export function DiscoveryStep({
       });
 
       eventSource.addEventListener('error', () => {
+        clearTimeout(safetyTimer);
         if (publishThrottleTimer) {
           clearTimeout(publishThrottleTimer);
           publishThrottleTimer = null;
@@ -995,6 +1031,7 @@ export function DiscoveryStep({
         const pLower = platformFilter.toLowerCase();
         const jobSource = (job.source || '').toLowerCase();
         const sourcePatterns = {
+          'company careers': /company_career|career/,
           linkedin: /linkedin/,
           internshala: /internshala/,
           naukri: /naukri|naukari/,
@@ -1012,7 +1049,6 @@ export function DiscoveryStep({
           himalayas: /himalaya/,
           jobicy: /jobicy/,
           'working nomads': /working/,
-          freehire: /freehire/,
         };
         const sourcePattern = sourcePatterns[pLower];
         if (!jobSource || jobSource === 'unknown source') markUnverified('source');
@@ -1026,8 +1062,6 @@ export function DiscoveryStep({
       }
 
       // Posted Within filter (Recency-first)
-      // When "Most Relevant" is selected, user explicitly specified: "it can be any posted time i dont care"
-      // So do not filter out top reputed companies based on 7-day or 24-hr windows
       if (!batch2028Only && !foreignRemoteOnly) {
         const maxAge = postedFilter === '0 min to 1 Week' || postedFilter === 'Past 7 Days'
           ? 10080
@@ -1187,35 +1221,24 @@ export function DiscoveryStep({
   };
 
   const handleSearchSubmit = (filterOverrides = {}) => {
+    const overrides = (filterOverrides && !filterOverrides.target && !filterOverrides.nativeEvent) ? filterOverrides : {};
     setHasSearched(true);
-    const effTerm = filterOverrides.searchTerm !== undefined ? filterOverrides.searchTerm : searchTerm;
-    const effLoc = filterOverrides.searchLocation !== undefined ? filterOverrides.searchLocation : searchLocation;
-    const activeTerm = resolveSearchRole(effTerm, resume?.target_roles?.[0]);
+    const effTerm = overrides.searchTerm !== undefined ? overrides.searchTerm : searchTerm;
+    const effLoc = overrides.searchLocation !== undefined ? overrides.searchLocation : searchLocation;
+    const activeTerm = effTerm.trim() ? effTerm.trim() : '';
     setActiveSearchTerm(activeTerm);
     setActiveSearchLocation(effLoc);
     if (setSearchParams) {
       setSearchParams(effTerm, effLoc);
     }
     // One cross-source stream produces one complete result batch.
-    startStreamSearch(effLoc, effTerm, filterOverrides);
+    startStreamSearch(effLoc, effTerm, overrides);
   };
 
   return (
     <main className="content">
       {/* ===== CENTER ===== */}
       <div>
-        {/* HERO */}
-        <section className="hero" style={{ padding: '22px 28px', marginBottom: 16 }}>
-          <div className="hero-grid">
-            <div className="hero-left">
-              <h1 className="hero-title" style={{ fontSize: 24, fontWeight: 800, color: 'var(--ink)' }}>Job &amp; Internship Feed</h1>
-              <p className="sub2" style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
-                Search real-time engineering, product, and tech roles across verified company boards and platforms.
-              </p>
-            </div>
-          </div>
-        </section>
-
         {/* ALL FILTERS */}
         <section className="card filters-container">
           <div className="filters-header-row">
@@ -1560,8 +1583,6 @@ export function DiscoveryStep({
                 <option value="Himalayas">Himalayas</option>
                 <option value="Jobicy">Jobicy</option>
                 <option value="Working Nomads">Working Nomads</option>
-                <option value="FreeHire">FreeHire</option>
-                <option value="Naukri">Naukri</option>
               </select>
             </div>
 
@@ -1603,11 +1624,10 @@ export function DiscoveryStep({
                 }}
               >
                 <option value="All Batches">All Batches</option>
-                <option value="2024">2024</option>
-                <option value="2025">2025</option>
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-                <option value="2028">2028 (Your Batch)</option>
+                <option value="2026">2026 (Senior / New Grad)</option>
+                <option value="2027">2027 (Pre-Final / Summer Intern)</option>
+                <option value="2028">2028 (Core Batch)</option>
+                <option value="2029">2029 (Freshman Intern)</option>
               </select>
             </div>
 
@@ -1669,7 +1689,15 @@ export function DiscoveryStep({
           <div className={`filters-subbar ${showMobileFilters ? 'mobile-expanded' : 'mobile-collapsed'}`}>
             <div className="filters-status-summary">
               <span className="summary-dot" />
-              <span>Hydrated with verified live openings from Supabase Cloud</span>
+              <span>
+                {isLiveScraping
+                  ? `Live scraping ${streamingSource || 'job boards'} (${streamStats.total} found)...`
+                  : liveMonitorAlert
+                    ? `${liveMonitorAlert}${isMonitorActive ? ' • Monitor active' : ''}`
+                    : isMonitorActive
+                      ? 'Real-time SSE monitor active • Click Search to scrape live boards'
+                      : 'Click Search to scrape live openings across job boards & company career sites'}
+              </span>
             </div>
           </div>
         </section>
@@ -1869,6 +1897,18 @@ export function DiscoveryStep({
                 </p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 18 }}>
+                  {postedFilter === 'Past 24 Hours' && (
+                    <button
+                      className="apl"
+                      style={{ padding: '8px 16px', fontSize: 12, fontWeight: 700, borderRadius: 12, background: '#ea580c', color: '#fff', cursor: 'pointer' }}
+                      onClick={() => {
+                        setPostedFilter('Past 7 Days');
+                        handleSearchSubmit({ postedFilter: 'Past 7 Days' });
+                      }}
+                    >
+                      🕒 Expand to Past 7 Days
+                    </button>
+                  )}
                   {batch2028Only && (
                     <button
                       className="apl"
@@ -1972,7 +2012,9 @@ export function DiscoveryStep({
                           {job.salary && <span className="salary-highlight">{job.roleType === 'Internship' ? 'Stipend: ' : 'Salary: '}{job.salary}</span>}
                           <span className="workplace-pill">Work mode: {job.workplace}</span>
                           {job.source && (
-                            <span className="source-tag">Source: {job.source}</span>
+                            <span className="source-tag">
+                              {job.source === 'company_career' ? 'Official Career Site' : `Source: ${job.source}`}
+                            </span>
                           )}
                           {job.indianCitizenEligibility && (
                             <span

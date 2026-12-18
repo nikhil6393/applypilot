@@ -49,7 +49,7 @@ export async function naukri({ query = 'software engineer', location = '', maxPe
 
         const res = await fetch(url, {
             headers,
-            signal,
+            signal: signal || AbortSignal.timeout(7000),
             redirect: 'follow',
         });
 

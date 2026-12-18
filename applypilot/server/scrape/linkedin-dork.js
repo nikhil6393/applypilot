@@ -38,19 +38,18 @@ export async function linkedinSearchDork(req) {
     const out = [];
     const seen = new Set();
     // ── Strategy 1: Google Fresh Web Index ──────────────────────────────────
+    const gController = new AbortController();
+    const gTimeout = setTimeout(() => gController.abort(), 4500);
     try {
         const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(searchTerms)}&tbs=qdr:w`;
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
         const res = await fetch(googleUrl, {
             headers: {
                 'User-Agent': randomUA(),
                 Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
                 'Accept-Language': 'en-US,en;q=0.9',
             },
-            signal: controller.signal,
+            signal: gController.signal,
         });
-        clearTimeout(timeout);
         if (res.ok) {
             const html = await res.text();
             const $ = load(html);
@@ -121,21 +120,22 @@ export async function linkedinSearchDork(req) {
     }
     catch {
         // Google dorking pass failed, try DuckDuckGo HTML
+    } finally {
+        clearTimeout(gTimeout);
     }
     // ── Strategy 2: DuckDuckGo HTML Fallback ────────────────────────────────
     if (out.length < 5) {
+        const ddgController = new AbortController();
+        const ddgTimeout = setTimeout(() => ddgController.abort(), 4500);
         try {
             const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchTerms)}`;
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 6000);
             const res = await fetch(ddgUrl, {
                 headers: {
                     'User-Agent': randomUA(),
                     Accept: 'text/html',
                 },
-                signal: controller.signal,
+                signal: ddgController.signal,
             });
-            clearTimeout(timeout);
             if (res.ok) {
                 const html = await res.text();
                 const $ = load(html);
@@ -189,6 +189,8 @@ export async function linkedinSearchDork(req) {
         }
         catch {
             // ignore
+        } finally {
+            clearTimeout(ddgTimeout);
         }
     }
     return out.slice(0, max);

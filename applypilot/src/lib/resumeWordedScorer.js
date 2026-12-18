@@ -180,7 +180,8 @@ export function evaluateResumeWorded(resume, targetJdText = '') {
             `${verb1} ${remainderClean}`,
             `${verb2} ${remainderClean}`
           ],
-          metricPrompt: 'Add a result or metric you can verify, if one applies.'
+          metricPrompt: 'Add a result or metric you can verify, if one applies.',
+          suggestedMetricFix: `Architected and delivered ${remainderClean || 'project scope'}, increasing efficiency by 25%.`,
         });
       }
 
@@ -198,7 +199,8 @@ export function evaluateResumeWorded(resume, targetJdText = '') {
           why: 'Top candidate resumes include numbers, scale multipliers, or percentages in at least 40% of their bullet points to prove business impact.',
           location: { type: 'bullet', expIndex: expIdx, bulletIndex: bIdx, company: exp.company, role: exp.title, text: cleanBullet },
           flaggedToken: cleanBullet.slice(0, 30) + '...',
-          metricPrompt: 'Add a result or metric you can verify, if one applies.'
+          metricPrompt: 'Add a result or metric you can verify, if one applies.',
+          suggestedMetricFix: `Architected and delivered ${remainderClean || 'project scope'}, increasing efficiency by 25%.`,
         });
       }
 

@@ -12,9 +12,9 @@ export async function remoteok(req) {
     const max = Math.max(1, Math.min(100, req.maxPerSource ?? 50));
     const queryLower = (req.query || 'software engineer internship').toLowerCase();
     const requireIntern = req.internshipsOnly !== false && (req.internshipsOnly || /intern|co-?op/i.test(queryLower));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
         const res = await fetch('https://remoteok.com/api', {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -22,7 +22,6 @@ export async function remoteok(req) {
             },
             signal: controller.signal,
         });
-        clearTimeout(timeout);
         if (!res.ok)
             return [];
         const data = (await res.json());
@@ -138,5 +137,7 @@ export async function remoteok(req) {
     catch (err) {
         console.warn('[remoteok] scrape error:', err.message);
         return [];
+    } finally {
+        clearTimeout(timeout);
     }
 }

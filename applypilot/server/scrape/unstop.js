@@ -22,23 +22,35 @@ export async function unstop(req) {
     const out = [];
     const seen = new Set();
     try {
-        const apiUrl = `https://unstop.com/api/public/opportunity/search-result?opportunity=internships&searchTerm=${encodeURIComponent(query)}&per_page=${max}`;
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-        const res = await fetch(apiUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                Accept: 'application/json',
-                Referer: 'https://unstop.com/',
-            },
-            signal: controller.signal,
-        });
-        clearTimeout(timeout);
-        if (res.ok) {
-            const data = (await res.json());
-            const listings = data?.data?.data || [];
-            if (Array.isArray(listings)) {
-                for (const item of listings) {
+        // Broaden multi-word intern queries so Unstop API returns matches instead of 0
+        const apiQuery = query.replace(/\b(intern(ship)?|co-?op|trainee|entry|fresher)\b/gi, '').trim() || 'software';
+        const fetchUnstop = async (term) => {
+            const apiUrl = `https://unstop.com/api/public/opportunity/search-result?opportunity=internships&searchTerm=${encodeURIComponent(term)}&per_page=${max}`;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 6000);
+            try {
+                const res = await fetch(apiUrl, {
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                        Accept: 'application/json',
+                        Referer: 'https://unstop.com/',
+                    },
+                    signal: controller.signal,
+                });
+                if (!res.ok) return [];
+                const data = await res.json();
+                return Array.isArray(data?.data?.data) ? data.data.data : [];
+            } finally {
+                clearTimeout(timeout);
+            }
+        };
+
+        let listings = await fetchUnstop(apiQuery);
+        if (listings.length === 0 && apiQuery.toLowerCase() !== 'software') {
+            listings = await fetchUnstop('software');
+        }
+        if (Array.isArray(listings)) {
+            for (const item of listings) {
                     const title = item.title || item.name;
                     const slug = item.seo_url || item.public_url || item.url || item.id;
                     if (!title || !slug)
@@ -92,6 +104,9 @@ export async function unstop(req) {
                     const extractedSkills = Array.isArray(item.required_skills) && item.required_skills.length > 0
                         ? item.required_skills.map((s) => s.skill || s.skill_name).filter(Boolean)
                         : (meta.techStack && meta.techStack.length > 0 ? meta.techStack : ['Java', 'Python', 'C++', 'Data Structures']);
+                    const rawUnstopDate = item.updated_at || item.approved_date || item.created_at || item.start_date;
+                    const parsedUnstopMs = rawUnstopDate ? Date.parse(rawUnstopDate) : NaN;
+                    const postedIso = Number.isFinite(parsedUnstopMs) ? new Date(parsedUnstopMs).toISOString() : '';
                     out.push({
                         id,
                         title,
@@ -103,9 +118,9 @@ export async function unstop(req) {
                         location: cardLoc,
                         remote,
                         description: `${title} by ${company} on Unstop. Campus and early-career hiring opportunity.`,
-                        postedAt: (item.created_at || item.start_date) ? new Date(item.created_at || item.start_date).toISOString() : '',
-                        postedDate: (item.created_at || item.start_date) ? new Date(item.created_at || item.start_date).toISOString() : undefined,
-                        postedRelative: item.created_at ? 'Active' : undefined,
+                        postedAt: postedIso,
+                        postedDate: postedIso || undefined,
+                        postedRelative: postedIso ? (Date.now() - parsedUnstopMs < 86400000 ? 'Today' : 'Active') : undefined,
                         fetchedAt: new Date().toISOString(),
                         employmentType: 'internship',
                         isInternship: true,
@@ -113,9 +128,8 @@ export async function unstop(req) {
                         skills: extractedSkills,
                         tags,
                     });
-                    if (out.length >= max)
-                        break;
-                }
+                if (out.length >= max)
+                    break;
             }
         }
     }

@@ -31,6 +31,7 @@ function deterministicBulletSuggestion(bullet, keyword) {
 }
 import { getDb } from '../store/db.js';
 import { getSessionUser } from '../security/auth.js';
+import { supabase } from '../store/supabase.js';
 
 function getSavedResume(req) {
     const userId = req.user?.id;
@@ -52,42 +53,133 @@ function getSavedResume(req) {
 }
 
 function syncResumeToProfile(resume, req) {
-    if (!resume) return;
+    if (!resume) return null;
     try {
         const db = getDb();
         const now = new Date().toISOString();
-        const userId = req.user?.id || (process.env.NODE_ENV === 'test' ? 'default' : null);
-        if (!userId) return;
-        if (req.user?.id) {
-                // Update user profile_json
-                const row = db.prepare('SELECT profile_json FROM users WHERE id = ?').get(userId);
-                if (row) {
-                    const uProfile = JSON.parse(row.profile_json);
-                    uProfile.savedResume = resume;
-                    if (resume.name && resume.name !== 'Candidate') uProfile.name = resume.name;
-                    if (resume.title) uProfile.roleTitle = resume.title;
-                    if (resume.contact?.phone) uProfile.phone = resume.contact.phone;
-                    if (resume.contact?.location) uProfile.location = resume.contact.location;
-                    if (resume.contact?.linkedin) uProfile.linkedin = resume.contact.linkedin;
-                    if (resume.contact?.github) uProfile.github = resume.contact.github;
-                    if (resume.contact?.portfolio) uProfile.portfolio = resume.contact.portfolio;
-                    db.prepare('UPDATE users SET profile_json = ? WHERE id = ?').run(JSON.stringify(uProfile), userId);
+        let userId = req.user?.id;
+        const authHeader = req.headers?.authorization;
+        if (!userId && authHeader) {
+            try {
+                const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+                const sessionUser = getSessionUser(token);
+                if (sessionUser?.id) {
+                    userId = sessionUser.id;
+                    req.user = sessionUser;
                 }
+            } catch {}
+        }
+        if (!userId && process.env.NODE_ENV === 'test') {
+            userId = 'default';
+        }
+        if (!userId) return null;
+
+        let updatedProfile = null;
+        if (userId) {
+            // Update user profile_json
+            const row = db.prepare('SELECT profile_json FROM users WHERE id = ?').get(userId);
+            if (row) {
+                const uProfile = JSON.parse(row.profile_json);
+                uProfile.savedResume = resume;
+                if (resume.name && resume.name !== 'Candidate') uProfile.name = resume.name;
+                const effectiveRole = resume.targetRole || resume.roleTitle || resume.title || uProfile.roleTitle || uProfile.targetRole;
+                if (effectiveRole) {
+                    uProfile.roleTitle = effectiveRole;
+                    uProfile.targetRole = effectiveRole;
+                }
+                const phone = resume.contact?.phone || resume.phone;
+                if (phone) uProfile.phone = phone;
+                const location = resume.contact?.location || resume.location;
+                if (location) uProfile.location = location;
+                const linkedin = resume.contact?.linkedin || resume.linkedin;
+                if (linkedin) uProfile.linkedin = linkedin;
+                const github = resume.contact?.github || resume.github;
+                if (github) uProfile.github = github;
+                const portfolio = resume.contact?.portfolio || resume.portfolio;
+                if (portfolio) uProfile.portfolio = portfolio;
+                if (resume.college) uProfile.college = resume.college;
+                if (resume.degree) uProfile.degree = resume.degree;
+                if (resume.gradBatch) uProfile.gradBatch = resume.gradBatch;
+                if (resume.summary) {
+                    uProfile.headline = resume.summary;
+                    uProfile.bio = resume.summary;
+                }
+                if (resume.skills && Array.isArray(resume.skills)) {
+                    const skillMap = new Map();
+                    resume.skills.forEach((s) => {
+                        const str = typeof s === 'string' ? s : s?.name;
+                        if (str) {
+                            const trimmed = str.trim();
+                            const lower = trimmed.toLowerCase();
+                            // Canonicalize common skills
+                            const canonicalLookup = {
+                                'c++': 'C++', 'c#': 'C#', javascript: 'JavaScript', typescript: 'TypeScript',
+                                python: 'Python', java: 'Java', golang: 'Go', rust: 'Rust', php: 'PHP',
+                                ruby: 'Ruby', swift: 'Swift', kotlin: 'Kotlin', html: 'HTML', css: 'CSS',
+                                react: 'React', reactjs: 'React', 'react.js': 'React', vue: 'Vue.js',
+                                vuejs: 'Vue.js', 'vue.js': 'Vue.js', angular: 'Angular', 'node.js': 'Node.js',
+                                nodejs: 'Node.js', node: 'Node.js', express: 'Express', 'express.js': 'Express',
+                                'next.js': 'Next.js', nextjs: 'Next.js', 'tailwind css': 'Tailwind CSS',
+                                tailwindcss: 'Tailwind CSS', tailwind: 'Tailwind CSS', docker: 'Docker',
+                                kubernetes: 'Kubernetes', git: 'Git', sql: 'SQL', postgresql: 'PostgreSQL',
+                                postgres: 'PostgreSQL', mysql: 'MySQL', mongodb: 'MongoDB', redis: 'Redis',
+                                aws: 'AWS', gcp: 'GCP', azure: 'Azure', graphql: 'GraphQL', linux: 'Linux',
+                            };
+                            const norm = canonicalLookup[lower] || (trimmed.charAt(0).toUpperCase() + trimmed.slice(1));
+                            if (!skillMap.has(lower)) {
+                                skillMap.set(lower, norm);
+                            }
+                        }
+                    });
+                    uProfile.skills = Array.from(skillMap.values());
+                }
+                uProfile.preferences = {
+                    ...(uProfile.preferences || {}),
+                    targetRole: effectiveRole,
+                    defaultLocation: uProfile.location,
+                    defaultBatch: uProfile.gradBatch || '2026',
+                    graduationBatch: uProfile.gradBatch || '2026',
+                    jobType: (/intern/i.test(effectiveRole) || ['2027', '2028', '2029'].includes(uProfile.gradBatch)) ? 'Internship' : 'Full Time',
+                };
+                db.prepare('UPDATE users SET profile_json = ? WHERE id = ?').run(JSON.stringify(uProfile), userId);
+                updatedProfile = uProfile;
+            }
         }
         // Sync candidate_profiles table
         const candidateRow = db.prepare('SELECT id, profile_json FROM candidate_profiles WHERE id = ?').get(userId);
         if (candidateRow) {
             let pJson = {};
             try { pJson = JSON.parse(candidateRow.profile_json); } catch {}
-            const merged = { ...pJson, ...resume, hasResume: true, targetRole: resume.title || pJson.targetRole || 'Software Engineer' };
+            const merged = { ...pJson, ...resume, hasResume: true, targetRole: resume.targetRole || resume.title || pJson.targetRole || 'Software Engineer' };
             db.prepare('UPDATE candidate_profiles SET profile_json = ?, raw_text = ?, updated_at = ? WHERE id = ?')
               .run(JSON.stringify(merged), resume.rawText || '', now, userId);
         } else {
             db.prepare('INSERT INTO candidate_profiles (id, profile_json, raw_text, target_role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .run(userId, JSON.stringify({ ...resume, hasResume: true }), resume.rawText || '', resume.title || 'Software Engineer', now, now);
+              .run(userId, JSON.stringify({ ...resume, hasResume: true }), resume.rawText || '', resume.targetRole || resume.title || 'Software Engineer', now, now);
         }
+
+        // Cloud persistence sync (Supabase / Postgres)
+        if (supabase.isConfigured() && updatedProfile) {
+            supabase.from('users').upsert({
+                id: userId,
+                name: updatedProfile.name,
+                role_title: updatedProfile.roleTitle,
+                profile_json: JSON.stringify(updatedProfile),
+                last_login: new Date().toISOString()
+            }).catch(e => console.warn('[Supabase User Resume Sync]:', e.message));
+
+            supabase.from('candidate_profiles').upsert({
+                id: userId,
+                target_role: updatedProfile.roleTitle,
+                raw_text: resume.rawText || '',
+                profile_json: JSON.stringify(updatedProfile),
+                updated_at: new Date().toISOString()
+            }).catch(e => console.warn('[Supabase Profile Resume Sync]:', e.message));
+        }
+        return updatedProfile;
     } catch (e) {
         console.warn('[resume-sync] Warning syncing resume to profile:', e.message);
+        return null;
     }
 }
 
@@ -103,7 +195,7 @@ resumeRouter.post('/', (req, res) => {
     if (!r || typeof r !== 'object') {
         return res.status(400).json({ success: false, error: 'Valid resume object required' });
     }
-    if (process.env.NODE_ENV === 'test') setResume(r);
+    setResume(r);
     syncResumeToProfile(r, req);
     res.json({ success: true, resume: r, data: r });
 });
@@ -113,7 +205,7 @@ resumeRouter.put('/', (req, res) => {
     if (!r || typeof r !== 'object') {
         return res.status(400).json({ success: false, error: 'Valid resume object required' });
     }
-    if (process.env.NODE_ENV === 'test') setResume(r);
+    setResume(r);
     syncResumeToProfile(r, req);
     res.json({ success: true, resume: r, data: r });
 });
@@ -437,12 +529,13 @@ resumeRouter.post('/parse', parseRateLimiter, async (req, res) => {
         catch {
             // Non-fatal if scoring fails
         }
-        if (process.env.NODE_ENV === 'test') setResume(parsed);
-        syncResumeToProfile(parsed, req);
+        setResume(parsed);
+        const updatedProfile = syncResumeToProfile(parsed, req);
         res.json({
             success: true,
             data: parsed,
             resume: parsed,
+            user: updatedProfile,
             atsReport,
             cloudinaryUrl,
             cloudinaryPublicId,

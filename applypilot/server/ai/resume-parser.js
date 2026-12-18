@@ -13,7 +13,7 @@ const URL_RE = /\b(?:https?:\/\/|www\.)[^\s,()<>"]+/gi;
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_.-]+/i;
 const GITHUB_RE = /github\.com\/[A-Za-z0-9_.-]+/i;
 const DEGREE_RE = /\b(B\.?Tech|B\.?E\.?|M\.?Tech|M\.?S\.?|B\.?S\.?|M\.?B\.?A\.?|Ph\.?D|Bachelor(?:'s)?|Master(?:'s)?|Doctor(?:ate)?|Associate(?:'s)?)\b/i;
-const INSTITUTION_RE = /(University|Institute|College|Academy|Polytechnic|IIT|NIT|BITS|IIIT|School)/i;
+const INSTITUTION_RE = /(University|Universities|Institutes?|Institutions?|Colleges?|Academy|Polytechnic|IIT|NIT|BITS|IIIT|Schools?)/i;
 const DATE_RANGE_RE = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|\d{4})[\w\s.-]*?(?:\d{4}|Present|Current)\b/i;
 const BULLET_PREFIX_RE = /^[\s•\-\*▪–—\u2022\u25E6\u25AA\u25CF\u2013\u2014]+/;
 
@@ -82,6 +82,7 @@ export function extractHyperlinks(text = '', extraLinks = []) {
         const d = domMatch[1].replace(/[.,;)]+$/, '');
         const idx = domMatch.index;
         if (idx > 0 && text[idx - 1] === '@') continue; // Skip email domains
+        if (/^b\.?tech$/i.test(d) || /^m\.?tech$/i.test(d)) continue; // Skip academic degree acronyms
         links.add(`https://${d}`);
     }
 
@@ -249,6 +250,41 @@ function escapeRe(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function normalizeTargetRole(rawTitle, rawText = '') {
+    const combined = `${rawTitle || ''} ${rawText || ''}`.toLowerCase();
+    const isIntern = /intern|co-op|undergraduate|student|pursuing|fresher|batch/i.test(combined);
+
+    if (/full[\s-]?stack/i.test(combined)) return isIntern ? 'Full Stack Developer Intern' : 'Full Stack Developer';
+    if (/front[\s-]?end|react|web dev/i.test(combined)) return isIntern ? 'Frontend Developer Intern' : 'Frontend Developer';
+    if (/back[\s-]?end|node|api/i.test(combined)) return isIntern ? 'Backend Developer Intern' : 'Backend Developer';
+    if (/ai|machine learning|deep learning|data scientist/i.test(combined)) return isIntern ? 'AI / ML Engineer Intern' : 'AI / ML Engineer';
+    if (/software engineer|sde|developer/i.test(combined)) return isIntern ? 'Software Engineer Intern' : 'Software Engineer';
+
+    if (rawTitle && rawTitle.length < 35 && !/undergraduate|student|aspiring/i.test(rawTitle)) {
+        return rawTitle;
+    }
+    return isIntern ? 'Software Engineer Intern' : 'Software Engineer';
+}
+
+export function extractGraduationBatch(text = '', education = []) {
+    // 1. Check education objects
+    for (const edu of education) {
+        const str = `${edu.graduationDate || ''} ${edu.dates || ''} ${edu.degree || ''} ${edu.field || ''} ${edu.school || ''} ${edu.institution || ''}`;
+        const m = str.match(/\b(202[6-9]|2030)\b/);
+        if (m) return m[1];
+    }
+    // 2. Check explicit keywords in text
+    const textMatches = text.match(/(?:expected\s+graduation|graduating|class\s+of|batch|passout)\s*[:\-]?\s*(\b202[6-9]\b|\b2030\b)/i)
+        || text.match(/\b(?:graduating|graduation)\s*(?:in|by)?\s*(\b202[6-9]\b|\b2030\b)/i);
+    if (textMatches) return textMatches[1];
+
+    // 3. Fallback to any future cohort year (2026-2030)
+    const anyFutureCohort = text.match(/\b(202[6-9]|2030)\b/);
+    if (anyFutureCohort) return anyFutureCohort[1];
+
+    return '2026';
+}
+
 export function extractSkills(text) {
     const lower = text.toLowerCase();
     const found = new Set();
@@ -308,11 +344,12 @@ export function extractContact(text, extraLinks = []) {
         if (found) github = found;
     }
 
-    const filteredOtherLinks = allExtractedLinks.filter(
-        (u) => !u.includes('mailto:') && !/linkedin\.com\/in\//i.test(u) && !/github\.com\//i.test(u)
-    );
+    const nonPortfolioDomains = /linkedin\.com|github\.com|leetcode\.com|hackerrank\.com|codeforces\.com|ijirt\.org|arxiv\.org|researchgate\.net|mailto:/i;
+    const filteredOtherLinks = allExtractedLinks.filter((u) => !nonPortfolioDomains.test(u) && !u.toLowerCase().endsWith('.pdf'));
 
-    const portfolio = filteredOtherLinks[0] || '';
+    // Prefer links explicitly indicating portfolio, personal site, or deployed application
+    const preferredPortfolio = filteredOtherLinks.find(u => /portfolio|personal|\.dev|\.me|\.app|\.io|\.site|vercel|netlify/i.test(u));
+    const portfolio = preferredPortfolio || filteredOtherLinks[0] || '';
     const combinedUnique = Array.from(new Set([
         linkedin,
         github,
@@ -322,36 +359,42 @@ export function extractContact(text, extraLinks = []) {
     ].filter(Boolean)));
 
     let location = '';
-    const labelMatch = text.match(/(?:Location|Address|City|Based in)[\s:]+([^\n|,•]+)/i);
+    const labelMatch = text.match(/(?:Location|Address|City|Based in|Role in|Living in)[\s:]+([^\n|,•]+)/i);
     if (labelMatch && labelMatch[1].trim().length > 2 && labelMatch[1].trim().length < 50) {
         location = labelMatch[1].trim();
     } else {
-        for (let i = 0; i < Math.min(10, lines.length); i++) {
-            const ln = lines[i];
-            const parts = ln.split(/[|•·\t]/).map((p) => p.trim());
-            for (const part of parts) {
-                if (EMAIL_RE.test(part) || PHONE_RE.test(part) || URL_RE.test(part) || LINKEDIN_RE.test(part) || GITHUB_RE.test(part)) {
-                    continue;
-                }
-                if (/\b(?:Remote|Hybrid)\b/i.test(part) && part.length < 30) {
-                    location = part;
-                    break;
-                }
-                if (/^[A-Za-z\s.-]+,\s*(?:[A-Za-z\s.-]+)$/.test(part) && part.length >= 3 && part.length <= 40) {
-                    if (!/experience|education|skills|projects|summary|objective/i.test(part)) {
+        const knownCities = /\b(Bengaluru|Bangalore|Mumbai|Delhi|New Delhi|Hyderabad|Pune|Chennai|Kolkata|Noida|Gurugram|Gurgaon|Ahmedabad|Stockholm|Gothenburg|Malmö|London|Berlin|Munich|Amsterdam|Paris|Dublin|Singapore|New York|San Francisco|Seattle|Austin)\b/i;
+        const cityMatch = text.match(knownCities);
+        if (cityMatch) {
+            location = cityMatch[1];
+        } else {
+            for (let i = 0; i < Math.min(10, lines.length); i++) {
+                const ln = lines[i];
+                const parts = ln.split(/[|•·\t]/).map((p) => p.trim());
+                for (const part of parts) {
+                    if (EMAIL_RE.test(part) || PHONE_RE.test(part) || URL_RE.test(part) || LINKEDIN_RE.test(part) || GITHUB_RE.test(part)) {
+                        continue;
+                    }
+                    if (/\b(?:Remote|Hybrid)\b/i.test(part) && part.length < 30) {
                         location = part;
                         break;
                     }
+                    if (/^[A-Za-z\s.-]+,\s*(?:[A-Za-z\s.-]+)$/.test(part) && part.length >= 3 && part.length <= 40) {
+                        if (!/experience|education|skills|projects|summary|objective/i.test(part)) {
+                            location = part;
+                            break;
+                        }
+                    }
                 }
+                if (location) break;
             }
-            if (location) break;
         }
     }
 
     return {
         email,
         phone,
-        location,
+        location: location.replace(/[.,;]+$/, '').trim(),
         links: combinedUnique,
         linkedin,
         github,
@@ -427,9 +470,54 @@ export function extractProjects(text, extraLinks = []) {
 }
 
 export function extractEducation(text) {
-    const blocks = text.split(/\n\s*\n/);
     const out = [];
+
+    // 1. Try finding explicit EDUCATION section
+    const eduSectionMatch = text.match(/(?:^|\n)\s*(?:EDUCATION|ACADEMICS|ACADEMIC BACKGROUND)\b[\s\S]*?(?=(?:\n\s*(?:EXPERIENCE|PROJECTS|SKILLS|TECHNICAL SKILLS|ACHIEVEMENTS|CERTIFICATIONS|PUBLICATIONS)\b)|$)/i);
+    const targetSection = eduSectionMatch ? eduSectionMatch[0] : '';
+
+    if (targetSection) {
+        const lines = targetSection.split(/\n+/).map(l => l.trim()).filter(Boolean);
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (/^(?:EDUCATION|ACADEMICS|ACADEMIC BACKGROUND)$/i.test(line)) continue;
+
+            const hasInst = INSTITUTION_RE.test(line);
+            const hasDegree = DEGREE_RE.test(line);
+            const dateMatch = line.match(DATE_RANGE_RE)?.[0] || line.match(/\b(202[0-9]|2030)\b/)?.[0] || '';
+
+            if (hasInst || hasDegree) {
+                let inst = (line.match(new RegExp(`([A-Z][A-Za-z.&'\\- ]*\\b(?:${INSTITUTION_RE.source}))`, 'i'))?.[0] || line.match(new RegExp(`([A-Z][A-Za-z.&'\\- ]*\\b(?:${INSTITUTION_RE.source})[A-Za-z.&'\\- ]*)`, 'i'))?.[0] || '').trim();
+                let deg = (line.match(new RegExp(`(?:${DEGREE_RE.source})(?:\\s+in\\s+[\\w\\s.,&'\\-()]+)?`, 'i'))?.[0] || line.match(DEGREE_RE)?.[0] || '').trim();
+                deg = deg.split(/[–\-–|•]/)[0].trim();
+
+                if (hasInst && !hasDegree && i + 1 < lines.length && DEGREE_RE.test(lines[i + 1])) {
+                    const nextLine = lines[i + 1];
+                    deg = (nextLine.match(new RegExp(`(?:${DEGREE_RE.source})(?:\\s+in\\s+[\\w\\s.,&'\\-()]+)?`, 'i'))?.[0] || nextLine.match(DEGREE_RE)?.[0] || '').trim();
+                    deg = deg.split(/[–\-–|•]/)[0].trim();
+                }
+
+                if (inst || deg) {
+                    out.push({
+                        institution: inst || 'University',
+                        school: inst || 'University',
+                        degree: deg || 'Bachelor of Technology',
+                        field: deg || 'Computer Science',
+                        startDate: '',
+                        endDate: dateMatch,
+                        graduationDate: dateMatch,
+                    });
+                }
+            }
+        }
+    }
+
+    if (out.length > 0) return out;
+
+    // 2. Fallback to block parsing
+    const blocks = text.split(/\n\s*\n/);
     for (const block of blocks) {
+        if (/SUMMARY|EXPERIENCE|PROJECTS/i.test(block) && /seeking|engineered|developed|built/i.test(block)) continue;
         if (DEGREE_RE.test(block) || INSTITUTION_RE.test(block)) {
             const cleanBlock = block
                 .replace(EMAIL_RE, '')
@@ -546,14 +634,22 @@ function buildDeterministic(text, extraLinks = []) {
         label: url.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '')
     }));
 
+    const detectedTargetRole = normalizeTargetRole(experience[0]?.title, text);
+    const detectedBatch = extractGraduationBatch(text, education);
+    const firstEdu = education[0] || {};
+
     return {
         name,
         fullName: name,
-        title: experience[0]?.title || 'Software Engineer',
-        roleTitle: experience[0]?.title || 'Software Engineer',
+        title: detectedTargetRole,
+        roleTitle: detectedTargetRole,
+        targetRole: detectedTargetRole,
         email: contact.email || '',
         phone: contact.phone || '',
         location: contact.location || '',
+        linkedin: contact.linkedin || '',
+        github: contact.github || '',
+        portfolio: contact.portfolio || '',
         links: allResolvedLinks,
         hyperlinks,
         contact,
@@ -561,6 +657,10 @@ function buildDeterministic(text, extraLinks = []) {
         skills: skillsArray,
         allSkills: skillsList,
         skillsCategorized: categorized,
+        college: firstEdu.institution || firstEdu.school || '',
+        degree: firstEdu.degree || '',
+        gradBatch: detectedBatch,
+        graduationBatch: detectedBatch,
         experience,
         education,
         projects,
@@ -706,16 +806,28 @@ ${sampleText}`;
             links: [json.linkedin, json.github, json.portfolio].filter(Boolean),
         };
 
+        const cleanAiTargetRole = normalizeTargetRole(json.title, rawText);
+        const aiGradBatch = extractGraduationBatch(rawText, json.education);
+        const firstAiEdu = (json.education || [])[0] || {};
+
         return {
             name: json.name || 'Candidate',
             fullName: json.name || 'Candidate',
-            title: json.title || 'Software Engineer',
-            roleTitle: json.title || 'Software Engineer',
+            title: cleanAiTargetRole,
+            roleTitle: cleanAiTargetRole,
+            targetRole: cleanAiTargetRole,
             email: json.email || '',
             phone: json.phone || '',
             location: json.location || '',
+            linkedin: contact.linkedin || json.linkedin || '',
+            github: contact.github || json.github || '',
+            portfolio: contact.portfolio || json.portfolio || '',
             links: contact.links,
             contact,
+            college: firstAiEdu.institution || firstAiEdu.school || '',
+            degree: firstAiEdu.degree || '',
+            gradBatch: aiGradBatch,
+            graduationBatch: aiGradBatch,
             summary: json.summary || '',
             skills: skillsArray,
             allSkills: allSkillsList,

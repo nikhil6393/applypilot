@@ -440,7 +440,38 @@ export const ResumeStep = ({
       if (parsed) {
         onUpdateResume(parsed);
         if (user) {
-          updateProfile({ savedResume: parsed, name: parsed.name !== 'Candidate' ? parsed.name : user.name });
+          const effectiveRole = parsed.roleTitle || parsed.title || parsed.targetRole || user.roleTitle || 'Software Engineer';
+          const detectedLoc = parsed.location || parsed.contact?.location || user.location || '';
+          const detectedBatch = parsed.gradBatch || parsed.graduationBatch || user.gradBatch || '2026';
+          const cleanSkills = Array.isArray(parsed.skills)
+            ? Array.from(new Set(parsed.skills.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean)))
+            : (user.skills || []);
+
+          updateProfile({
+            savedResume: parsed,
+            name: (parsed.name && parsed.name !== 'Candidate') ? parsed.name : user.name,
+            roleTitle: effectiveRole,
+            targetRole: effectiveRole,
+            phone: parsed.phone || parsed.contact?.phone || user.phone || '',
+            location: detectedLoc,
+            linkedin: parsed.linkedin || parsed.contact?.linkedin || user.linkedin || '',
+            github: parsed.github || parsed.contact?.github || user.github || '',
+            portfolio: parsed.portfolio || parsed.contact?.portfolio || user.portfolio || '',
+            college: parsed.college || parsed.education?.[0]?.institution || parsed.education?.[0]?.school || user.college || '',
+            degree: parsed.degree || parsed.education?.[0]?.degree || user.degree || '',
+            gradBatch: detectedBatch,
+            headline: parsed.summary || user.headline || '',
+            bio: parsed.summary || user.bio || '',
+            skills: cleanSkills,
+            preferences: {
+              ...(user.preferences || {}),
+              targetRole: effectiveRole,
+              defaultLocation: detectedLoc,
+              defaultBatch: detectedBatch,
+              graduationBatch: detectedBatch,
+              jobType: (['2027', '2028', '2029'].includes(detectedBatch) || /intern/i.test(effectiveRole)) ? 'Internship' : 'Full Time',
+            },
+          });
         }
         confetti({ particleCount: 75, spread: 60, origin: { y: 0.55 } });
         addToast({

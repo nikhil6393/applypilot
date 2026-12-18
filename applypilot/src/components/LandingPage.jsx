@@ -162,20 +162,16 @@ export const LandingPage = ({ onLaunchApp }) => {
     {/* NAVBAR */}
     <header className={"sticky top-0 z-50 transition-all duration-300 " + (scrolled ? "bg-white/90 backdrop-blur-2xl border-b border-gray-200/80 shadow-sm" : "bg-transparent border-b border-transparent")}>
       <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 h-14 flex items-center justify-between">
-        <motion.div className="flex items-center gap-2.5 cursor-pointer" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-          <div className="w-8 h-8 rounded-[10px] bg-gradient-to-b from-[#161D2C] to-[#080C14] border-t border-white/20 border-x border-[#1E293B] border-b border-black/80 flex items-center justify-center shadow-xs">
-            <svg viewBox="0 0 32 32" className="w-5 h-5" fill="none">
-              <ellipse cx="16" cy="24.5" rx="8" ry="2.5" fill="#000000" opacity="0.6" />
-              <path d="M6 20.2V22.6L16 26.2V23.8Z" fill="#034B75" />
-              <path d="M26 20.2V22.6L16 26.2V23.8Z" fill="#012A45" />
-              <path d="M16 3.8L6 20.2L16 16.8V3.8Z" fill="#0284C7" />
-              <path d="M16 3.8L26 20.2L16 16.8V3.8Z" fill="#0369A1" />
-              <line x1="16" y1="3.8" x2="16" y2="16.8" stroke="#FFFFFF" strokeWidth="1" strokeLinecap="round" />
-              <polygon points="16,8.5 12.8,13.5 16,15.6" fill="#FFFFFF" />
-              <polygon points="16,8.5 19.2,13.5 16,15.6" fill="#7DD3FC" />
-            </svg>
-          </div>
-          <span className="font-display font-extrabold text-[17px] tracking-tight text-gray-900">Apply<span className="text-[#0284C7]">Pilot</span></span>
+        <motion.div className="flex items-center gap-[9px] cursor-pointer" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
+          <img
+            src="/applypilot-logo.png"
+            alt="ApplyPilot"
+            style={{ width: 34, height: 34, objectFit: 'contain' }}
+            className="shrink-0 drop-shadow-[0_2px_8px_rgba(59,109,247,0.25)]"
+          />
+          <span className="font-display font-extrabold text-[19px] tracking-[-0.3px] text-[#16183d]">
+            Apply<span style={{ color: "#5b4df0" }}>Pilot</span>
+          </span>
           <span className="hidden sm:flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #6EE7B7" }}>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />v2.6 Live
           </span>
@@ -515,17 +511,15 @@ export const LandingPage = ({ onLaunchApp }) => {
     <footer className="py-12 border-t border-gray-200 bg-white">
       <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-[9px] bg-gradient-to-b from-[#161D2C] to-[#080C14] border-t border-white/20 border-x border-[#1E293B] border-b border-black/80 flex items-center justify-center">
-            <svg viewBox="0 0 32 32" className="w-4 h-4" fill="none">
-              <path d="M6 20.2V22.6L16 26.2V23.8Z" fill="#034B75" />
-              <path d="M26 20.2V22.6L16 26.2V23.8Z" fill="#012A45" />
-              <path d="M16 3.8L6 20.2L16 16.8V3.8Z" fill="#0284C7" />
-              <path d="M16 3.8L26 20.2L16 16.8V3.8Z" fill="#0369A1" />
-              <line x1="16" y1="3.8" x2="16" y2="16.8" stroke="#FFFFFF" strokeWidth="1" strokeLinecap="round" />
-              <polygon points="16,8.5 12.8,13.5 16,15.6" fill="#FFFFFF" />
-            </svg>
-          </div>
-          <span className="font-display font-extrabold text-gray-900 text-sm">Apply<span className="text-[#0284C7]">Pilot</span></span>
+          <img
+            src="/applypilot-logo.png"
+            alt="ApplyPilot"
+            style={{ width: 28, height: 28, objectFit: 'contain' }}
+            className="shrink-0 drop-shadow-[0_2px_6px_rgba(59,109,247,0.22)]"
+          />
+          <span className="font-display font-extrabold text-[16px] tracking-[-0.3px] text-[#16183d]">
+            Apply<span style={{ color: "#5b4df0" }}>Pilot</span>
+          </span>
         </div>
         <p className="text-sm text-gray-400">2026 ApplyPilot. Built for ambitious engineers.</p>
         <div className="flex items-center gap-6 text-sm text-gray-400">

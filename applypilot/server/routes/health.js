@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getLinkedInHealth } from '../scrape/linkedin-realtime.js';
 import { getDb } from '../store/db.js';
+import { getLastPreflightReport, runPreflightChecks } from '../observability/preflight.js';
 export const healthRouter = Router();
 healthRouter.get('/live', (_req, res) => {
     res.status(200).json({
@@ -51,4 +52,16 @@ healthRouter.get('/', (req, res) => {
             linkedin: linkedinStatus,
         },
     });
+});
+
+healthRouter.get('/diagnostics', async (req, res) => {
+    try {
+        const forceLive = req.query.live === '1' || req.query.live === 'true';
+        const report = forceLive
+            ? await runPreflightChecks({ live: true })
+            : (getLastPreflightReport() || await runPreflightChecks({ live: false }));
+        res.status(report.ok ? 200 : 503).json(report);
+    } catch (err) {
+        res.status(500).json({ ok: false, error: err.message });
+    }
 });

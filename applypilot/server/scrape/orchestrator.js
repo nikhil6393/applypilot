@@ -22,6 +22,7 @@ import { simplifyJobs } from './simplify-jobs.js';
 import { linkedinSearchDork } from './linkedin-dork.js';
 import { naukri } from './naukri.js';
 import { smartrecruiters } from './smartrecruiters.js';
+import { glassdoor } from './glassdoor.js';
 import { config } from '../config.js';
 import { filterJobsForRequest } from './normalize.js';
 import { scrapeCache } from './cache.js';
@@ -32,6 +33,7 @@ const ALL_SCRAPERS = {
     lever,
     ashby,
     smartrecruiters,
+    glassdoor,
     freehire,
     remotive,
     himalayas,
@@ -53,6 +55,7 @@ const DEFAULT_SOURCES = [
     'lever',
     'ashby',
     'smartrecruiters',
+    'glassdoor',
     'remoteok',
     'weworkremotely',
     'yc',

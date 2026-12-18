@@ -23,6 +23,7 @@ import { initDb, closeDb } from './server/store/db.js';
 import helmet from 'helmet';
 import { jobsRouter } from './server/routes/jobs.js';
 import { healthRouter } from './server/routes/health.js';
+import { runPreflightChecks } from './server/observability/preflight.js';
 import { resumeRouter } from './server/routes/resume.js';
 import { monitorRouter, monitorSseManager } from './server/sse/monitor-sse.js';
 import { scoringRouter } from './server/routes/scoring.js';
@@ -87,6 +88,19 @@ async function startServer() {
     }
     catch (dbErr) {
         console.warn('[DB] SQLite init warning:', dbErr);
+    }
+    if (process.env.NODE_ENV !== 'test') {
+        const preflight = await runPreflightChecks({ live: false });
+        if (!preflight.ok) {
+            console.error('[PreFlight] Startup verification FAILED:', JSON.stringify(preflight.summary), {
+                core: preflight.core.filter((c) => !c.ok),
+                filters: preflight.filters.filter((f) => !f.ok),
+                mappings: preflight.platforms.uiMappings.filter((m) => !m.ok),
+                contracts: preflight.platforms.platformContracts.filter((p) => !p.ok),
+            });
+            process.exit(1);
+        }
+        console.log(`[PreFlight] PASS (${preflight.durationMs}ms) — Core: ${preflight.summary.core} | Filters: ${preflight.summary.filters} | UI Platforms: ${preflight.summary.uiPlatformMappings} | Adapters: ${preflight.summary.platformContracts}`);
     }
     const app = express();
     app.set('trust proxy', 1);
@@ -1873,6 +1887,11 @@ CANDIDATE EXPERIENCE: ${(resume.experience || []).map((e) => `${e.role} at ${e.c
         }
         catch (e) {
             console.warn('[monitor] failed to start background monitor:', e.message);
+        }
+        if (process.env.NODE_ENV !== 'test') {
+            runPreflightChecks({ live: true })
+                .then((r) => console.log(`[SelfTest] Live platform & 24h probe (${r.durationMs}ms): Reachable ${r.summary.liveReachable}, <24h active on ${r.summary.liveWith24hJobs} platforms`))
+                .catch((e) => console.warn('[SelfTest] Live probe warning:', e.message));
         }
     });
 

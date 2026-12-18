@@ -1,6 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { detectDomainFromQuery, matchesDomainJob, isSoftwareEngineerInternQuery, isSoftwareEngineerFullTimeQuery, matchesSoftwareEngineerInternRole, matchesSoftwareEngineerFullTimeRole, } from './RoleExpansionConfig.js';
 import { resolveCompanyLogo } from './logo-resolver.js';
+
+export const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+
+export function createStableJobId(sourcePrefix, uniqueKey) {
+    const raw = String(uniqueKey || '').trim();
+    const digest = createHash('sha1').update(raw).digest('hex').slice(0, 16);
+    return `${sourcePrefix}_${digest}`;
+}
+
 export function normalizeJobs(input) {
     return input.map((j) => ({
         ...j,
@@ -171,10 +180,11 @@ export function matchesScrapeRequest(job, req) {
     // 2. Strict Workplace Mode Guard
     const wantsRemoteOnly = Boolean(req.remoteOnly || req.workplaceType === 'remote');
     if (wantsRemoteOnly) {
-        if (!job.remote || job.workplace !== 'Remote' || job.isHybrid) {
+        const isRemote = Boolean(job.remote || job.workplace === 'Remote' || (job.location && /remote/i.test(job.location)));
+        if (!isRemote || job.isHybrid || job.workplace === 'Hybrid' || job.workplace === 'Onsite') {
             return false;
         }
-    } else if (req.workplaceType === 'hybrid' && job.workplace !== 'Hybrid') {
+    } else if (req.workplaceType === 'hybrid' && job.workplace !== 'Hybrid' && !job.isHybrid) {
         return false;
     } else if (req.workplaceType === 'onsite' && job.workplace !== 'Onsite') {
         return false;

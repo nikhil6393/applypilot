@@ -158,7 +158,7 @@ export default function HomeOverviewView({
         </div>
 
         {/* Executive Diagnostic KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-3">
           <div className="p-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
             <div className="flex items-center gap-1.5 text-slate-500 text-[10px] font-bold uppercase tracking-wider mb-1">
               <span className="w-2 h-2 rounded-full bg-indigo-600" />

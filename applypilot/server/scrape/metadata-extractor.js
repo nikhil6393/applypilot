@@ -92,36 +92,48 @@ export function extractEligibleBatches(text, title = '') {
 
     // 4. College academic year mentions:
     // "pre-final year" / "3rd year" / "5th sem" -> 2027, 2028
-    // "final year" -> 2025, 2026
+    // "final year" -> 2026, 2027 (2024 & 2025 are graduated)
+    // "2nd year" / "sophomore" -> 2028, 2029
     if (/\b(pre-?final\s+year|penultimate\s+year|3rd\s+year|third\s+year|5th\s+sem(?:ester)?|6th\s+sem(?:ester)?)\b/i.test(combined)) {
         batches.add('2027');
         batches.add('2028');
     }
     if (/\bfinal\s+year\b/i.test(combined)) {
-        batches.add('2025');
         batches.add('2026');
+        batches.add('2027');
     }
-    // 4b. Explicit degree batch ranges like "2024-2028" or "2024 to 2028"
-    if (/\b2024\s*[-–to/]+\s*2028\b/i.test(combined)) {
+    if (/\b(2nd\s+year|second\s+year|sophomore|3rd\s+sem(?:ester)?|4th\s+sem(?:ester)?)\b/i.test(combined)) {
         batches.add('2028');
+        batches.add('2029');
+    }
+    if (/\b(1st\s+year|first\s+year|freshman|1st\s+sem(?:ester)?|2nd\s+sem(?:ester)?)\b/i.test(combined)) {
+        batches.add('2029');
+        batches.add('2030');
+    }
+    // 4b. Explicit degree batch ranges like "2024-2028" or "2025 to 2029"
+    if (/\b202[4-9]\s*[-–to/]+\s*(202[8-9]|2030)\b/i.test(combined)) {
+        const endYearMatch = combined.match(/\b202[4-9]\s*[-–to/]+\s*(202[8-9]|2030)\b/i);
+        if (endYearMatch) {
+            batches.add(endYearMatch[1]);
+        }
     }
 
-    // 5. Direct year mentions in intern / student contexts
+    // 5. Direct year mentions in intern / student contexts (ignoring past graduated batches <= 2025)
     const isInternContext = /intern|co-?op|trainee|apprentice|student|fresher|fellow/i.test(combined);
     if (isInternContext) {
-        const directYears = combined.match(/\b(2024|2025|2026|2027|2028|2029|2030)\b/g);
+        const directYears = combined.match(/\b(2026|2027|2028|2029|2030)\b/g);
         if (directYears) {
             for (const y of directYears) {
-                if (Number(y) >= 2024 && Number(y) <= 2030) {
+                if (Number(y) >= 2026 && Number(y) <= 2030) {
                     batches.add(y);
                 }
             }
         }
     }
 
-    // If it's an internship with no specific batch mentioned, default to active college cohorts (including 2028)
+    // If it's an internship with no specific batch mentioned, default to active college cohorts (2026-2029)
     if (batches.size === 0 && isInternContext) {
-        return ['2025', '2026', '2027', '2028', 'All Batches'];
+        return ['2026', '2027', '2028', '2029', 'All Batches'];
     }
 
     if (batches.size === 0) {
@@ -143,10 +155,10 @@ export function formatEligibleBatchText(batches, isInternship = false, title = '
         return `${explicitYears[0]}–${explicitYears[explicitYears.length - 1]} Batch`;
     }
     if (isInternship || /intern|co-?op|trainee/i.test(combined)) {
-        return '2025, 2026, 2027, 2028 Batch (Students/Freshers)';
+        return '2026, 2027, 2028, 2029 Batch (Active Students/Interns)';
     }
     if (/fresher|graduate|entry\s*level|new\s*grad/i.test(combined)) {
-        return '2024, 2025 Batch';
+        return '2026, 2027 Batch (Freshers/New Grads)';
     }
     return 'All Batches Eligible';
 }

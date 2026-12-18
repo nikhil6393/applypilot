@@ -56,7 +56,7 @@ export function createApp() {
     app.use(express.json({ limit: '10mb' }));
     app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     app.use('/api', (req, _res, next) => {
-        if (process.env.NODE_ENV === 'test') {
+        if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
             return next();
         }
         if (req.path.startsWith('/health') ||
@@ -64,6 +64,7 @@ export function createApp() {
             req.path.startsWith('/config') ||
             req.path.startsWith('/jobs') ||
             req.path.startsWith('/monitor') ||
+            req.path.startsWith('/scoring') ||
             req.path.startsWith('/feedback')) {
             return next();
         }

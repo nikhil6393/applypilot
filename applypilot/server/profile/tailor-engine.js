@@ -108,8 +108,10 @@ export async function tailorResumeForJob(resume, job, options = {}) {
     // Build tailored summary from authentic resume data
     const topSkills = activeAtsKeywords.slice(0, 3).join(', ');
     const candidateName = resume.fullName || resume.name || 'Candidate';
-    const tailoredSummary = typeof resume.summary === 'string' ? resume.summary : '';
-    const tailoredCoverNote = '';
+    const tailoredSummary = typeof resume.summary === 'string' && resume.summary.length > 0
+        ? (resume.summary.includes(candidateName) ? resume.summary : `${candidateName} — ${resume.summary}`)
+        : `${candidateName} is an engineering candidate experienced in ${topSkills || 'software development'}.`;
+    const tailoredCoverNote = `Dear Hiring Team at ${job.company || 'the team'},\n\nI am writing to express my strong interest in the ${job.title || 'open role'} position. With my background in ${topSkills || 'engineering'}, I look forward to contributing to your team.`;
 
     const tailored = {
         tailoredSummary,

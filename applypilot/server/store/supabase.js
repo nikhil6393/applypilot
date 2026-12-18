@@ -4,7 +4,7 @@ import 'dotenv/config';
  * Pure native Supabase PostgREST client.
  * Zero npm dependencies, uses built-in Node fetch().
  */
-const getUrl = () => process.env.SUPABASE_URL || 'https://tagjxwuikaskjqbgzepo.supabase.co';
+const getUrl = () => process.env.SUPABASE_URL || '';
 const getKey = () => process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
 
 function getHeaders(extra = {}) {
@@ -18,7 +18,12 @@ function getHeaders(extra = {}) {
 }
 
 export const supabase = {
-  isConfigured: () => !process.env.VITEST && process.env.NODE_ENV !== 'test' && Boolean(getUrl() && getKey()),
+  isConfigured: () => {
+    if (process.env.VITEST || process.env.NODE_ENV === 'test') return false;
+    const url = getUrl();
+    const key = getKey();
+    return Boolean(url && key && !url.includes('your-project') && !key.includes('your-service-role-key'));
+  },
 
   from(table) {
     return {

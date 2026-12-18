@@ -373,6 +373,24 @@ export function matchesJobRole(job, targetRole) {
   const company = String(job.company || job.rawJob?.company || '').toLowerCase();
   const tags = ((job.tags || []).concat(job.skills || [])).map(t => String(t).toLowerCase());
 
+  // If query explicitly asks for an internship, reject senior-only or non-intern postings
+  const qHasIntern = /\b(intern|internship|trainee|co-?op)\b/i.test(q);
+  if (qHasIntern) {
+    const titleHasIntern = /\b(intern|internship|trainee|co-?op|apprentice|working\s+student|werkstudent|praktikant|fellow)\b/i.test(title);
+    const isSeniorOnly = /\b(senior|sr\.|lead|principal|staff|director|vp|head\s+of|manager|chief|architect)\b/i.test(title) && !titleHasIntern;
+    const jobIsIntern = Boolean(
+      job.isInternship === true ||
+      job.employmentType === 'internship' ||
+      job.rawJob?.isInternship === true ||
+      job.rawJob?.employmentType === 'internship' ||
+      titleHasIntern ||
+      tags.some(t => /\b(intern|internship|trainee|co-?op|apprentice)\b/i.test(t))
+    );
+    if (isSeniorOnly || !jobIsIntern) {
+      return false;
+    }
+  }
+
   // Direct substring in title, company, or tags
   if (title.includes(q) || company.includes(q) || tags.some(t => t.includes(q))) {
     return true;
@@ -380,13 +398,17 @@ export function matchesJobRole(job, targetRole) {
 
   // Synonym expansions
   const synonyms = {
-    'sde': ['software engineer', 'software development', 'developer', 'programmer'],
-    'swe': ['software engineer', 'software development', 'developer'],
+    'software engineer': ['software', 'developer', 'web development', 'web developer', 'frontend', 'backend', 'full stack', 'fullstack', 'python', 'react', 'node', 'java', 'engineer', 'programmer', 'coding', 'sde', 'swe'],
+    'software developer': ['software', 'developer', 'web development', 'web developer', 'frontend', 'backend', 'full stack', 'fullstack', 'python', 'react', 'node', 'java', 'engineer', 'programmer', 'coding', 'sde', 'swe'],
+    'software engineer intern': ['intern', 'internship', 'trainee', 'developer', 'web development', 'software', 'engineer', 'frontend', 'backend', 'full stack', 'python', 'react', 'node'],
+    'sde': ['software engineer', 'software development', 'developer', 'programmer', 'engineer'],
+    'swe': ['software engineer', 'software development', 'developer', 'engineer'],
+    'web development': ['web', 'frontend', 'backend', 'full stack', 'developer', 'react', 'node', 'javascript', 'html', 'css', 'software'],
     'frontend': ['front end', 'front-end', 'react', 'vue', 'angular', 'ui developer', 'ui engineer', 'web developer', 'javascript', 'typescript'],
     'backend': ['back end', 'back-end', 'node', 'express', 'python', 'django', 'fastapi', 'java', 'spring', 'golang', 'api developer', 'server'],
     'full stack': ['fullstack', 'full-stack', 'mern', 'mean', 'web developer', 'software engineer'],
     'fullstack': ['full stack', 'full-stack', 'mern', 'mean', 'software engineer'],
-    'ai': ['artificial intelligence', 'machine learning', 'ml', 'deep learning', 'llm', 'genai', 'data scientist'],
+    'ai': ['artificial intelligence', 'machine learning', 'ml', 'deep learning', 'llm', 'genai', 'data scientist', 'prompt'],
     'ml': ['machine learning', 'ai', 'deep learning', 'data scientist'],
     'data analyst': ['business analyst', 'analytics', 'bi analyst', 'data analysis', 'sql', 'tableau'],
     'data engineer': ['etl', 'spark', 'data pipeline', 'big data', 'database developer', 'sql'],
@@ -404,11 +426,18 @@ export function matchesJobRole(job, targetRole) {
     }
   }
 
+  // Broad software / developer match: if query is tech-oriented, accept tech titles
+  if (/software|developer|engineer|coder|programmer|tech/i.test(q)) {
+    if (/developer|engineer|development|programmer|analyst|specialist|intern|associate|tech/i.test(title)) {
+      return true;
+    }
+  }
+
   // Check individual words if query is multi-word
-  const words = q.split(/\s+/).filter(w => w.length > 2 && !/^(role|jobs?|position|developer|engineer|specialist)$/i.test(w));
+  const words = q.split(/\s+/).filter(w => w.length > 2 && !/^(role|jobs?|position|developer|engineer|specialist|intern|internship)$/i.test(w));
   if (words.length > 0) {
-    const allWordsPresent = words.every(w => title.includes(w) || company.includes(w) || tags.some(t => t.includes(w)));
-    if (allWordsPresent) return true;
+    const wordMatches = words.some(w => title.includes(w) || company.includes(w) || tags.some(t => t.includes(w)));
+    if (wordMatches) return true;
   }
 
   return false;

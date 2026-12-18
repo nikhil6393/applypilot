@@ -1,8 +1,9 @@
-import React, { useRef, useState, useMemo } from 'react';
+import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Download, Printer, Sparkles, Zap, ExternalLink,
   Mail, Phone, MapPin, Globe, Linkedin, Github, Check,
-  Edit3, Target, Box, FileCode, ZoomIn, ZoomOut, RotateCcw, Eye
+  Edit3, Target, Box, FileCode, ZoomIn, ZoomOut, RotateCcw, Eye,
+  Maximize2, Minimize2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import RecruiterGazeHeatmap, { RecruiterGazeBanner, RecruiterGazeOverlay } from './RecruiterGazeHeatmap';
@@ -95,12 +96,44 @@ export default function RightDocumentSheet({
   onOpenMagicWrite,
   onOpenEdit,
   onOpenCompare,
+  isExpanded = false,
+  onToggleExpand,
 }) {
   const documentRef = useRef(null);
+  const canvasRef = useRef(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
   const [zoomScale, setZoomScale] = useState(100);
+  const [isFitPage, setIsFitPage] = useState(true);
+  const [docSize, setDocSize] = useState({ height: 1056, fitScale: 0.65 });
   const [showGazeHeatmap, setShowGazeHeatmap] = useState(false);
+
+  const recomputeFit = useCallback(() => {
+    const canvasEl = canvasRef.current;
+    const docEl = documentRef.current;
+    if (!canvasEl || !docEl) return;
+    const availW = Math.max(240, canvasEl.clientWidth - 28);
+    const availH = Math.max(240, canvasEl.clientHeight - 58);
+    const docH = Math.max(400, docEl.scrollHeight || 1056);
+    const nextFit = Math.max(0.32, Math.min(1.05, availW / 816, availH / docH));
+    setDocSize((prev) =>
+      prev.height === docH && Math.abs(prev.fitScale - nextFit) < 0.005
+        ? prev
+        : { height: docH, fitScale: nextFit }
+    );
+  }, []);
+
+  useEffect(() => {
+    recomputeFit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(recomputeFit);
+    if (canvasRef.current) ro.observe(canvasRef.current);
+    if (documentRef.current) ro.observe(documentRef.current);
+    return () => ro.disconnect();
+  }, [recomputeFit, resume, showGazeHeatmap]);
+
+  const effectiveScale = isFitPage ? docSize.fitScale : zoomScale / 100;
+  const displayPct = Math.round(effectiveScale * 100);
 
   if (!resume) return null;
 
@@ -242,9 +275,9 @@ export default function RightDocumentSheet({
   };
 
   return (
-    <div className="w-full h-full bg-[#F8FAFC] flex flex-col shrink-0 select-none overflow-hidden border-l border-slate-200/90 z-20">
+    <div className="w-full h-full bg-[#F8FAFC] flex flex-col shrink-0 select-none overflow-hidden z-20">
       {/* Top Executive Light-Theme Toolbar */}
-      <div className="min-h-12 py-2 bg-white px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-slate-200/90 text-[11px] font-bold shrink-0 shadow-2xs overflow-x-auto no-scrollbar">
+      <div className="min-h-12 py-2 bg-white px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/90 text-[11px] font-bold shrink-0 shadow-2xs">
         {/* Left: Tools */}
         <div className="flex items-center gap-1.5 shrink-0">
           {onOpenEdit && (
@@ -283,26 +316,45 @@ export default function RightDocumentSheet({
           </button>
         </div>
 
-        {/* Center: Zoom Scale Controls */}
+        {/* Center: Zoom & Fit-Page Controls */}
         <div className="hidden sm:flex items-center gap-1 bg-slate-100 rounded-lg p-0.5 border border-slate-200 text-slate-600">
           <button
-            onClick={() => setZoomScale(prev => Math.max(70, prev - 10))}
+            onClick={() => {
+              const base = isFitPage ? displayPct : zoomScale;
+              setIsFitPage(false);
+              setZoomScale(Math.max(40, base - 10));
+            }}
             className="p-1 hover:bg-white rounded transition-colors cursor-pointer"
             title="Zoom Out"
           >
             <ZoomOut className="w-3 h-3" />
           </button>
-          <span className="px-1.5 text-[10px] font-mono font-bold w-10 text-center">{zoomScale}%</span>
+          <span className="px-1.5 text-[10px] font-mono font-bold w-10 text-center">{displayPct}%</span>
           <button
-            onClick={() => setZoomScale(prev => Math.min(130, prev + 10))}
+            onClick={() => {
+              const base = isFitPage ? displayPct : zoomScale;
+              setIsFitPage(false);
+              setZoomScale(Math.min(130, base + 10));
+            }}
             className="p-1 hover:bg-white rounded transition-colors cursor-pointer"
             title="Zoom In"
           >
             <ZoomIn className="w-3 h-3" />
           </button>
           <button
-            onClick={() => setZoomScale(100)}
-            className="p-1 hover:bg-white rounded transition-colors cursor-pointer text-slate-400 hover:text-slate-700"
+            onClick={() => setIsFitPage(true)}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+              isFitPage ? 'bg-indigo-600 text-white' : 'hover:bg-white text-slate-600'
+            }`}
+            title="Auto-fit full 1-page resume inside screen"
+          >
+            Fit
+          </button>
+          <button
+            onClick={() => { setIsFitPage(false); setZoomScale(100); }}
+            className={`p-1 rounded transition-colors cursor-pointer ${
+              !isFitPage && zoomScale === 100 ? 'bg-white text-indigo-600' : 'text-slate-400 hover:text-slate-700 hover:bg-white'
+            }`}
             title="Reset to 100%"
           >
             <RotateCcw className="w-3 h-3" />
@@ -342,13 +394,31 @@ export default function RightDocumentSheet({
             <Printer className="w-3.5 h-3.5 text-slate-300" />
             <span>{isExportingPdf ? 'Generating...' : 'PDF'}</span>
           </button>
+
+          {onToggleExpand && (
+            <button
+              onClick={onToggleExpand}
+              className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1 transition-all cursor-pointer text-xs font-bold ${
+                isExpanded
+                  ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+              }`}
+              title={isExpanded ? 'Return to 3-column split view' : 'Expand to view full US Letter resume'}
+            >
+              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5 text-indigo-600" />}
+              <span>{isExpanded ? 'Split View' : 'Full Resume'}</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Desk Canvas Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar flex flex-col items-center transition-colors bg-[#EEF2F6]">
+      <div
+        ref={canvasRef}
+        className="flex-1 overflow-y-auto overflow-x-auto p-3 sm:p-4 custom-scrollbar flex flex-col items-center transition-colors bg-[#EEF2F6]"
+      >
         {/* Document Stats Badge */}
-        <div className="mb-3 px-3.5 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 shadow-2xs flex items-center gap-2">
+        <div className="mb-2.5 px-3.5 py-1 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 shadow-2xs flex items-center gap-2 shrink-0">
           <span>Standard US Letter</span>
           <span className="text-slate-300">•</span>
           <span className="font-bold text-slate-900">{stats.wordCount} Words</span>
@@ -363,20 +433,30 @@ export default function RightDocumentSheet({
         {/* Recruiter Gaze Diagnostic Banner */}
         <RecruiterGazeBanner isVisible={showGazeHeatmap} onClose={() => setShowGazeHeatmap(false)} />
 
+        {/* Scaled bounding box matches visual height/width so full 1-page resume fits cleanly with zero dead scroll */}
         <div
-          className="relative w-full max-w-[850px] flex justify-center transition-transform duration-200"
-          style={{ transform: `scale(${zoomScale / 100})`, transformOrigin: 'top center' }}
+          className="relative shrink-0 transition-all duration-150"
+          style={{
+            width: `${Math.round(816 * effectiveScale)}px`,
+            height: `${Math.round(docSize.height * effectiveScale)}px`,
+          }}
         >
-          <div className="relative w-full max-w-[816px]">
+          <div
+            className="relative"
+            style={{
+              width: '816px',
+              transform: `scale(${effectiveScale})`,
+              transformOrigin: 'top left',
+            }}
+          >
             <div
               ref={documentRef}
               id="resume-printable-document"
             style={{
               fontFamily: '"Latin Modern Roman", "Computer Modern", Georgia, "Times New Roman", serif',
-              width: '100%',
-              maxWidth: '816px',
+              width: '816px',
               height: 'max-content',
-              minHeight: '100%',
+              minHeight: '1056px',
               boxSizing: 'border-box',
             }}
             className="bg-white text-black shadow-[0_2px_12px_rgba(0,0,0,0.08),0_16px_36px_rgba(0,0,0,0.04)] rounded-none p-8 sm:p-10 border border-slate-300 select-text shrink-0 print:p-0 print:border-none print:shadow-none print:max-w-none text-[10.5pt] leading-[1.35]"

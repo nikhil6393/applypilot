@@ -86,7 +86,6 @@ function Sidebar({ currentScreen, onSelectScreen, onClose, jobCount, className =
         <span className="brand-name">
           Apply<span>Pilot</span>
         </span>
-        <span className="pro">ACCOUNT</span>
         {onClose && (
           <button onClick={onClose} aria-label="Close navigation" className="ml-auto text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer transition-colors">
             <X className="w-5 h-5" />
@@ -172,8 +171,8 @@ function Topbar({ currentScreen, onOpenMobile, onSearch, onSelectScreen }) {
   };
 
   return (
-    <header className="topbar lg:hidden">
-      <div className="flex items-center gap-3">
+    <header className="topbar">
+      <div className="flex items-center gap-3 lg:!hidden">
         {onOpenMobile && (
           <button
             onClick={onOpenMobile}
@@ -183,28 +182,42 @@ function Topbar({ currentScreen, onOpenMobile, onSearch, onSelectScreen }) {
             <Menu className="w-5 h-5" />
           </button>
         )}
-        <span className="text-sm font-bold text-slate-800">ApplyPilot</span>
       </div>
+      <div className="hidden lg:block" />
 
-      <div className="top-right flex items-center gap-2.5">
+      <div className="top-right flex items-center gap-3">
         <button
-          className="bell"
+          className="bell p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer relative"
           onClick={() => setIsNotificationDrawerOpen(true)}
           title="Notifications"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" />
             <path d="M10 20a2.2 2.2 0 0 0 4 0" />
           </svg>
           {notifications.some((item) => !item.read) && <span className="dot" />}
         </button>
-        <div
-          className="user cursor-pointer flex items-center gap-2 px-2 py-1 rounded-full hover:bg-slate-100/80 transition-colors"
-          onClick={() => onSelectScreen && onSelectScreen('settings')}
-          title="Account Settings"
+        <button
+          type="button"
+          className="cursor-pointer flex items-center gap-2 p-0.5 rounded-full hover:ring-2 hover:ring-orange-300 transition-all"
+          onClick={() => onSelectScreen && onSelectScreen('profile_settings')}
+          title="Candidate Profile & Settings"
         >
-          {user?.avatar ? <img className="av object-cover rounded-full ring-2 ring-indigo-500/20 shrink-0" src={user.avatar} alt={userName} style={{ width: 32, height: 32 }} /> : <span className="av rounded-full ring-2 ring-indigo-500/20 shrink-0 flex items-center justify-center" aria-label={userName}>{userName.charAt(0).toUpperCase()}</span>}
-        </div>
+          {user?.avatar ? (
+            <img
+              className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-full object-cover ring-2 ring-indigo-500/20 shrink-0 shadow-xs"
+              src={user.avatar}
+              alt={userName}
+            />
+          ) : (
+            <span
+              className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-full bg-gradient-to-tr from-[#ff6b35] to-[#7c3aed] text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs"
+              aria-label={userName}
+            >
+              {userName.charAt(0).toUpperCase()}
+            </span>
+          )}
+        </button>
       </div>
     </header>
   );

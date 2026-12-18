@@ -72,26 +72,12 @@ function MainApp() {
   const { isAuthenticated, isTransitioning, user, token, setIsAuthModalOpen, updateProfile } = useAuth();
   const { appMode, setAppMode, clientScreen, setClientScreen, selectedJob, setSelectedJob, toasts, removeToast, setSearchParams, setAppliedJobIds, setBookmarkedJobIds } = useAppStore();
   const [resume, setResume] = useState(null);
-  const [discoveredJobs, setDiscoveredJobs] = useState(() => {
-    try {
-      const saved = localStorage.getItem('applypilot_discovered_jobs');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [discoveredJobs, setDiscoveredJobs] = useState([]);
   const [savedTrackerJobs, setSavedTrackerJobs] = useState([]);
 
   const handleJobsDiscovered = (newJobs) => {
     setDiscoveredJobs((prev) => {
       const updated = typeof newJobs === 'function' ? newJobs(prev) : newJobs;
-      try {
-        if (Array.isArray(updated) && updated.length > 0) {
-          localStorage.setItem('applypilot_discovered_jobs', JSON.stringify(updated.slice(0, 250)));
-        }
-      } catch (e) {
-        console.warn('Could not persist discovered jobs:', e);
-      }
       return updated;
     });
   };
@@ -122,20 +108,6 @@ function MainApp() {
       })
       .catch((error) => console.warn('Could not load saved jobs:', error.message));
   }, [isAuthenticated, token, setAppliedJobIds, setBookmarkedJobIds]);
-
-  // Initialize from LocalStorage and active session
-  useEffect(() => {
-    if (discoveredJobs.length === 0) {
-      fetch('/api/jobs?limit=250')
-        .then((res) => res.json())
-        .then((data) => {
-          if (data && Array.isArray(data.items) && data.items.length > 0) {
-            handleJobsDiscovered(data.items);
-          }
-        })
-        .catch(() => {});
-    }
-  }, []);
 
   useEffect(() => {
     try {
